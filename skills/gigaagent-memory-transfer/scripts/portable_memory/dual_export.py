@@ -95,7 +95,8 @@ def _publish(files, handoff):
 
 def export_giga_bundle(memory, review, projection, preview, *, output, report,
                        instruction, full_output=None, handoff_output=None,
-                       assets=None, no_assets=False, asset_scope_note=None):
+                       assets=None, no_assets=False, asset_scope_note=None,
+                       selection=None, prepare_obsidian=False):
     """Stage and verify both deliverables before publishing their actual files."""
     require(type(no_assets) is bool and bool(assets is not None) != no_assets,
             "Choose exactly one: --assets for selected originals, or --no-assets with --asset-scope-note")
@@ -117,7 +118,8 @@ def export_giga_bundle(memory, review, projection, preview, *, output, report,
     with tempfile.TemporaryDirectory(prefix="portable-memory-giga-") as temporary:
         root = Path(temporary)
         staged_full = root / "full.zip"
-        export_package(memory, staged_full, assets=assets, review=review)
+        export_package(memory, staged_full, assets=assets, review=review,
+                       selection=selection, prepare_obsidian=prepare_obsidian)
         package = read_package(staged_full)
         expected = copy.deepcopy(memory)
         expected["records"] = [r for r in memory["records"] if r["review"]["decision"] != "exclude"]
@@ -133,7 +135,7 @@ def export_giga_bundle(memory, review, projection, preview, *, output, report,
             "source_memory_sha256": digest(memory),
             "memory_sha256": digest(package["memory"]),
             "coverage": package["memory"]["coverage"],
-            "assets_selection": "no_assets_declared" if no_assets else "provided_directory",
+            "assets_selection": "reviewed_selection" if selection is not None else "no_assets_declared" if no_assets else "provided_directory",
             "asset_scope_note": asset_scope_note,
             "asset_count": len(asset_files), "asset_files": asset_files,
             "scope": "reviewed_nonexcluded_records_and_explicitly_supplied_files",

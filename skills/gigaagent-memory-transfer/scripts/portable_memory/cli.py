@@ -64,6 +64,8 @@ def export_handoff_options(args, target, *other_outputs):
 def parser():
     root = argparse.ArgumentParser(description="Portable memory: export, review and import without network calls")
     sub = root.add_subparsers(dest="command", required=True)
+    from .workflow_cli import register
+    register(sub)
     sub.add_parser("recipient-options", help="List recipient formats, not verified native capabilities")
     p = sub.add_parser("handoff-prepare", help="Copy actual exported files with recipient-specific next steps and required installer/instruction")
     p.add_argument("--target", required=True); p.add_argument("--files", nargs="+", required=True)
@@ -225,6 +227,9 @@ def parser():
 
 def run(args):
     command = args.command
+    from .workflow_cli import COMMANDS, run as run_workflow
+    if command in COMMANDS:
+        return run_workflow(args)
     if command == "handoff-prepare":
         from .completion import prepare_handoff
         return prepare_handoff(args.target, args.files, args.out,

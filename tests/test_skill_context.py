@@ -11,6 +11,7 @@ from portable_memory.model import confirm, empty_memory, record_digest
 from portable_memory.package import json_bytes, load_json, read_package, write_new
 from scripts.synthetic_fixture_audit import export_synthetic_package
 from portable_memory.skill_context import bind_skill_context, validate_skill_context
+from portable_memory.contributions import namespace_memory, validate_projected_references
 
 
 def reviewed(memory, decisions=None):
@@ -231,6 +232,85 @@ class ProjectSkillContextTests(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, "shorter output folder"):
             _check_workspace_paths(output, ["assets/skills/weekly/references/portable-context/rule.md"], windows=True)
         self.assertFalse(output.exists())
+
+    def transported(self, participant="main"):
+        bound, out, _ = self.bind(name="bound-" + participant)
+        originals = {p.relative_to(out / "assets").as_posix(): p.read_bytes()
+                     for p in (out / "assets").rglob("*") if p.is_file()}
+        memory = namespace_memory(bound, participant, "work", version=2, originals_paths=list(originals))
+        mapping = memory["metadata"]["contribution_projection"]["asset_paths"]
+        payload = {mapping["assets/" + path]: raw for path, raw in originals.items()}
+        return bound, memory, payload
+
+    def test_transported_bound_skill_preserves_exact_binding_files_and_exports(self):
+        original, memory, payload = self.transported()
+        skill = next(r for r in memory["records"] if r["kind"] == "skill")
+        self.assertNotIn("context_rebinding_required", skill)
+        self.assertEqual(skill["value"]["project_context"], original["records"][2]["value"]["project_context"])
+        validate_projected_references(memory, payload)
+        validate_skill_context(memory, payload)
+        asset_out = self.root / "transported" / "assets"
+        for path, raw in payload.items():
+            write_new(asset_out / path[len("assets/"):], raw)
+        package = self.root / "transported.zip"
+        export_synthetic_package(reviewed(memory), package, assets=asset_out)
+        loaded = read_package(package)
+        for path, raw in payload.items():
+            self.assertEqual(loaded["files"][path], raw)
+        self.assertEqual(payload[skill["value"]["assets_path"] + "/references/portable-context/SKILL.original.md"], self.original)
+        self.assertIn(b"references/portable-context/rule-alpha.md", payload[skill["value"]["assets_path"] + "/SKILL.md"])
+
+    def test_transported_bound_skill_rejects_missing_or_modified_dependencies(self):
+        _, memory, payload = self.transported()
+        for kind in ("rule", "project"):
+            absent = copy.deepcopy(memory)
+            absent["records"] = [r for r in absent["records"] if r["kind"] != kind]
+            with self.subTest(kind=kind, change="missing"), self.assertRaises(ValidationError):
+                validate_skill_context(absent, payload)
+            changed = copy.deepcopy(memory)
+            next(r for r in changed["records"] if r["kind"] == kind)["value"] = "Changed after binding"
+            with self.subTest(kind=kind, change="edited"), self.assertRaises(ValidationError):
+                validate_skill_context(changed, payload)
+            excluded = reviewed(copy.deepcopy(memory), {next(r["id"] for r in memory["records"] if r["kind"] == kind): "exclude"})
+            with self.subTest(kind=kind, change="excluded"), self.assertRaises(ValidationError):
+                validate_skill_context(excluded, payload)
+
+    def test_transported_bound_skill_rejects_file_or_mapping_tampering(self):
+        _, memory, payload = self.transported()
+        reference = next(p for p in payload if p.endswith("rule-alpha.md"))
+        for remove in (False, True):
+            changed = dict(payload)
+            if remove:
+                changed.pop(reference)
+            else:
+                changed[reference] = b"Tampered instruction"
+            with self.subTest(remove=remove), self.assertRaises(ValidationError):
+                validate_skill_context(memory, changed)
+        changed_memory = copy.deepcopy(memory)
+        proof = next(r for r in changed_memory["records"] if r["kind"] == "skill")["project_context_transport"]
+        first = next(iter(proof["asset_paths"]))
+        proof["asset_paths"][first] = "assets/another/SKILL.md"
+        with self.assertRaises(ValidationError):
+            validate_skill_context(changed_memory, payload)
+
+    def test_two_identical_bound_project_names_remain_separate_and_valid(self):
+        _, first, files1 = self.transported("first")
+        _, second, files2 = self.transported("second")
+        combined = empty_memory()
+        combined["records"] = first["records"] + second["records"]
+        self.assertFalse(set(files1) & set(files2))
+        validate_skill_context(combined, {**files1, **files2})
+        projects = [r for r in combined["records"] if r["kind"] == "project"]
+        self.assertNotEqual(projects[0]["scope"], projects[1]["scope"])
+
+    def test_already_transported_binding_can_be_transferred_again_without_rewriting_files(self):
+        _, first, payload = self.transported()
+        originals = {p[len("assets/"):]: raw for p, raw in payload.items()}
+        second = namespace_memory(first, "next-agent", "received-work", originals_paths=list(originals))
+        mapping = second["metadata"]["contribution_projection"]["asset_paths"]
+        relocated = {mapping[path]: raw for path, raw in payload.items()}
+        validate_skill_context(second, relocated)
+        self.assertEqual(sorted(payload.values()), sorted(relocated.values()))
 
 
 if __name__ == "__main__":

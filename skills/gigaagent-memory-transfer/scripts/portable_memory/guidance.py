@@ -5,7 +5,8 @@ migration store. Generating this view never means a notice was shown or accepted
 """
 import copy
 
-from .migration import migration_view, validate_migration
+from .migration import (answers_for_actor, effective_scope, journey_basis, migration_view,
+                        participant_role, shown_for_actor, validate_migration)
 from .model import digest, require
 
 
@@ -19,16 +20,20 @@ def journey_view(state, actor=None):
     actor = actor or state["coordinator"]
     require(actor in state["actors"], "Unknown actor")
     base = migration_view(state, actor)
-    answers = state["answers"]
+    answers = answers_for_actor(state, actor)
     selected = [s for s in state["sources"] if s["selected"]]
-    unresolved = any(s["identity_status"] != "verified" for s in selected)
-    mode = "unresolved" if not selected or unresolved else "single_source" if len(selected) == 1 else "coordinator"
-    role_key = digest({"coordinator": state["coordinator"], "sources": [
-        {"id": s["id"], "identity_status": s["identity_status"]} for s in selected]})[:16]
+    if actor != state["coordinator"]:
+        owned = {j["source_id"] for j in state["jobs"] if j["owner"] == actor}
+        selected = [s for s in selected if s["id"] in owned]
+    participants = state.get("participants", [{"actor": state["coordinator"], "role": "main"}])
+    role = participant_role(state, actor)
+    mode = "single_sender" if role == "main" and len(participants) == 1 else role
+    role_key = digest({"actor": actor, "participants": participants})[:16]
     roles = {
-        "single_source": "Источник один. Соберу доступный контекст здесь и покажу подготовленный профиль на проверку. Если останутся противоречия или пробелы, уточню только их.",
-        "coordinator": "Я — агент-отправитель: соберу материалы выбранных источников и подготовлю общий профиль — сведения о вас, ваши предпочтения и правила работы. Передайте выбранные выгрузки бесед и файлы в этот чат. Самостоятельно объединять профили не нужно; запускать навык у каждого агента необязательно. После добавления материалов проверю общий профиль, сохранив ваши прежние решения.",
-        "unresolved": "Помогу перенести ваш контекст. Сначала покажу доступные источники и помогу выбрать состав переноса. Если источников несколько, передайте выбранные материалы в этот чат — здесь подготовлю общий профиль и итоговые файлы."
+        "single_sender": "Я — единственный агент-отправитель. Помогу выбрать доступные мне материалы, проверю их и подготовлю итоговый комплект. У одного агента может быть несколько источников: аккаунт, проекты, папки на компьютере и в облаке.",
+        "main": "Я — главный агент-отправитель. Другие агенты-отправители подготовят свои части; я объединю полученные материалы, проверю повторы и противоречия и подготовлю итоговый комплект. Доступа к другим аккаунтам это не даёт: передайте готовые части сюда либо укажите общую папку, которую я смогу прочитать.",
+        "contributor": "Я — вспомогательный агент-отправитель. Помогу выбрать и проверить только доступные мне данные, затем подготовлю часть для главного агента-отправителя. Итоговый комплект и общий профиль подготовит он после получения согласованных частей.",
+        "worker": "Обрабатываю назначенные материалы; диалог ведёт агент-отправитель."
     }
     notices = [{"id": "journey:role:" + role_key, "kind": "role", "message": roles[mode]}]
     location_map = [{"source_id": s["id"], "label": s["label"], "interfaces": copy.deepcopy(s["surfaces"]),
@@ -42,19 +47,30 @@ def journey_view(state, actor=None):
             "Предлагаю начать перенос вашего контекста. Покажу доступные источники, помогу выбрать состав переноса и перед созданием итоговых файлов покажу найденное на проверку."})
     notices.append({"id": "journey:history-export", "kind": "history_export", "message":
         "Из бесед переносим контекст, а не сами чаты: сведения о вас, ваши предпочтения, правила работы и важное о ваших задачах из доступных бесед. Навык не скачивает всю историю аккаунта. Если нужны исходные чаты, отдельно запросите архив в настройках ChatGPT или Claude, пока доступ к аккаунту есть. Сохраните архив у себя и передайте в этот чат нужные беседы или файлы из него."})
-    target = answers.get("recipient")
-    if target == "gigaagent":
+    # A common export prepares both file sets; it does not select or connect a receiver.
+    target = answers.get("recipient", "both")
+    dual_output = target in {"both", "gigaagent"}
+    if mode == "contributor":
+        notices.append({"id": "journey:preparation:contribution", "kind": "preparation", "message":
+            "Подготовлю переносимый пакет моей части: выбранные сведения, доступные оригиналы и отчёт проверки. Его нужно передать главному агенту-отправителю. Финальные файлы для ГигаАгента сейчас не создаю."})
+    elif target == "both":
+        notices.append({"id": "journey:preparation:both", "kind": "preparation", "message":
+            "Подготовлю полный архив client-memory-export-full.zip и два файла для ГигаАгента: client-memory-export.md и import-instruction.md. Получателя можно выбрать при импорте: ГигаАгенту нужны два MD-файла, ГигаАгенту Про — полный ZIP."})
+    elif target == "gigaagent":
         notices.append({"id": "journey:target:gigaagent", "kind": "target", "message":
             "Для ГигаАгента подготовлю отдельно профиль client-memory-export.md и инструкцию import-instruction.md. Полный ZIP выбранного контекста сохраню для вас. Работы, навыки и исходные беседы останутся в вашем архиве; полезные факты из них включу в профиль после проверки."})
     elif target == "gigaagent_pro":
         notices.append({"id": "journey:target:gigaagent_pro", "kind": "target", "message":
             "Для ГигаАгента Про (Ouroboros) подготовлю выгрузку с вашими данными. Прикрепите её в чат Ouroboros и запустите Amberkeep: carry memory. Отдельный NEXT_STEPS.md для этого не требуется."})
     questions = []
-    if "scope" not in answers:
+    if not effective_scope(answers):
         questions.append(_question("scope", "Какие материалы переносим?", "Помогу выбрать профиль, правила, полезные работы и навыки, прежде чем что-либо упаковывать.", [
-            {"label": "Профиль и правила", "value": ["profile"]},
-            {"label": "Профиль, важные работы и навыки", "value": ["profile", "projects", "skills"]},
-            {"label": "Добавить исходные чаты из скачанного архива", "value": ["profile", "projects", "skills", "history"]}]))
+            {"label": "Профиль и предпочтения", "value": "profile"},
+            {"label": "Инструкции и правила", "value": "rules"},
+            {"label": "Полезные работы и исходные файлы", "value": "works"},
+            {"label": "Готовые и новые навыки", "value": "skills"}]))
+        questions[-1].update(multiple=True, proposed=["profile", "rules", "works", "skills"], scope_version=2,
+                             proposal_is_consent=False)
     if not selected:
         questions.append(_question("sources", "Какие беседы, проекты и файлы включить?", "Проверьте список доступных источников и добавьте пропущенное. Уже названные материалы повторно перечислять не нужно.", []))
     unchecked_desktop = [s for s in selected if "locations" not in s and any(
@@ -63,51 +79,80 @@ def journey_view(state, actor=None):
         questions.append(_question("source_locations", "Из настольного приложения переносим только историю аккаунта или также файлы на компьютере и в облаке?", "Уточню только неизвестные места: " + ", ".join(s["label"] for s in unchecked_desktop) + ". Уже названные папки и источники использую без повторного вопроса.",
                                    ["Только история аккаунта", "Добавить локальные папки", "Добавить облачные файлы", "Указать и локальные, и облачные файлы"],
                                    ":" + digest([s["id"] for s in unchecked_desktop])[:16]))
-    if "recipient" not in answers:
-        questions.append(_question("recipient", "Кому передаём контекст?", "Под ваш выбор подготовлю файлы и инструкцию импорта.", [
-            {"label": "ГигаАгент", "value": "gigaagent"},
-            {"label": "ГигаАгент Про (Ouroboros)", "value": "gigaagent_pro"}]))
-    scope = answers.get("scope", [])
-    if scope and ("projects" in scope or "skills" in scope or "history" in scope) and "skill_packaging" not in answers:
+    scope = effective_scope(answers)
+    if set(scope) & {"works", "skills"} and "skill_packaging" not in answers:
         questions.append(_question("skill_packaging", "Показать полезные работы и предложить, что оформить в навык?", "Покажу короткую подборку: что сохранить как материалы, а что можно оформить в навык. Сначала согласуем кандидатов.", [
             {"label": "Да, покажи подборку", "value": "accept"},
             {"label": "Сохранить материалы без новых навыков", "value": "decline"},
-            {"label": "Вернуться позже", "value": "later"}]))
-    if "obsidian" not in answers:
-        questions.append(_question("obsidian", "Пользуетесь Obsidian?", "Obsidian — приложение для заметок: в нём можно хранить материалы и связывать их между собой. Для переноса оно не обязательно — можно сохранить обычные файлы.", [
-            {"label": "Да, есть хранилище", "value": {"choice": "existing"}},
-            {"label": "Нет, хочу папку для Obsidian", "value": {"choice": "create"}},
-            {"label": "Нет, обычные файлы", "value": {"choice": "skip"}},
-            {"label": "Решить позже", "value": {"choice": "later"}}]))
+            {"label": "Вернуться позже", "value": "later"}], ":" + digest(scope)[:12]))
+    curation = state.get("curation", {}).get(actor)
+    basis = journey_basis(state, actor)
+    current_curation = curation if curation and curation.get("basis") == basis else None
+    curation_needed = bool(set(scope) & {"works", "skills"} and answers.get("skill_packaging") == "accept")
+    curation_ready = not curation_needed or bool(current_curation and current_curation.get("shown_evidence") and
+        (current_curation["outcome"] != "candidates" or current_curation.get("selection")))
     if "destination" not in answers:
         questions.append(_question("destination", "Где сохранить результат?", "Выберите удобный способ забрать готовые файлы. Для папки на компьютере уточню путь; для облака — хранилище и папку, затем проверю доступ.", [
             {"label": "Файлами в чате", "value": {"kind": "upload", "label": "Скачать из текущего чата"}},
             {"label": "На компьютере — укажите папку", "kind": "folder"},
-            {"label": "В моём облаке — Google Диск, Яндекс Диск, Mail, OneDrive или другое", "kind": "drive"}]))
-    format_invalid = target == "gigaagent" and answers.get("save_format") not in {None, "markdown"}
-    if "save_format" not in answers or format_invalid:
-        options = [{"label": "Два Markdown-файла для ГигаАгента и полный ZIP для меня", "value": "markdown"}] if target == "gigaagent" else [
-            {"label": "Полный ZIP выбранного контекста", "value": "portable_bundle"},
-            {"label": "Отдельные Markdown-файлы", "value": "markdown"}]
-        if target != "gigaagent" and answers.get("obsidian", {}).get("choice") in {"existing", "create"}:
-            options.append({"label": "Папка Markdown со связями для Obsidian", "value": "obsidian_vault"})
-        questions.append(_question("save_format", "Как сохранить результат?", "Выберите формат готовых файлов. Полный выбранный контекст и доступные оригиналы сохраняются отдельно от профиля для ГигаАгента.", options, ":" + (target or "unknown")))
+            {"label": "В моём облаке — Google Диск, Яндекс Диск, Mail, OneDrive или другое", "kind": "drive"}], ":" + digest(scope)[:12]))
+        questions[-1]["optional_settings"] = [{"answer_key": "prepare_obsidian", "default": False,
+            "label": "Дополнительно подготовить связанные Markdown-заметки для Obsidian внутри полного ZIP"}]
+    format_invalid = (dual_output and answers.get("save_format") not in {None, "markdown"}) or (
+        not dual_output and answers.get("save_format") not in {None, "portable_bundle"})
+    if format_invalid:
+        options = [{"label": "Два Markdown-файла для ГигаАгента и полный ZIP для меня", "value": "markdown"}] if dual_output else [
+            {"label": "Подготовить полный ZIP выбранного контекста", "value": "portable_bundle"}]
+        questions.append(_question("save_format", "Подготовить стандартный комплект для этого маршрута?", "Ранее выбран другой формат. Проверенный маршрут для ГигаАгента Про готовит полный ZIP; заметки входят в него. Отдельные MD можно подготовить вручную, но такой результат не будет объявлен завершённым экспортом этого маршрута." if not dual_output else "ГигаАгент принимает два MD; полный ZIP останется у вас. Подтвердите этот комплект вместо ранее выбранного формата.", options, ":" + (target or "unknown")))
     # Source questions and partial-delivery choices still use the shared job state.
     legacy = base["question"] or base["awaiting_answer"]
     if legacy and legacy["id"] not in {"scope", "sources", "destination"}:
         questions.append(legacy)
-    if actor != state["coordinator"]:
+    if mode == "worker":
         questions, notices = [], []
-    shown = set(state["shown_questions"])
+    # Curation is an action, not another interview. Do not skip directly from
+    # accepting the offer to a destination question without a shown result.
+    if not curation_ready:
+        questions = [q for q in questions if q.get("answer_key") not in {"destination", "save_format"}]
+    shown = set(shown_for_actor(state, actor))
     pending = next((q for q in questions if q["id"] in shown), None)
     question = None if pending else (questions[0] if questions else None)
-    ready = bool(target and "scope" in answers and "destination" in answers and "save_format" in answers and not format_invalid)
+    offer_resolved = not (set(scope) & {"works", "skills"}) or "skill_packaging" in answers
+    ready = bool(scope and "destination" in answers and offer_resolved and curation_ready and
+                 not format_invalid and mode != "worker")
+    if not curation_ready and (not questions or questions[0].get("answer_key") not in {"scope", "sources", "source_locations"}):
+        question = pending = None
+        action = ("discover_works" if not current_curation else "show_shortlist" if not current_curation.get("shown_evidence")
+                  else "select_works")
+        next_action = {"action": action, "basis": basis, "shortlist": copy.deepcopy(current_curation)}
+    elif pending:
+        next_action = {"action": "await_answer", "question_id": pending["id"]}
+    elif question:
+        next_action = {"action": "ask", "question": question}
+    elif base["automatic_actions"]:
+        next_action = base["automatic_actions"][0]
+    else:
+        next_action = {"action": "review_source" if mode == "contributor" else "review_combined_profile"}
+    prepare_obsidian = answers.get("prepare_obsidian", answers.get("obsidian", {}).get("choice") in {"existing", "create"}
+                                   or answers.get("save_format") == "obsidian_vault")
     return {**base, "coordinator": state["coordinator"], "role": mode,
             "known_choices": copy.deepcopy(answers), "notices": [n for n in notices if n["id"] not in shown],
             "source_locations": location_map,
             "question": question, "awaiting_answer": pending, "export_choices_ready": ready,
-            "recommendation": "client-memory-export.md" if target == "gigaagent" else "Перенос памяти/",
+            "effective_scope": scope, "scope_version": answers.get("scope_version", 1),
+            "participants": copy.deepcopy(participants), "next_action": next_action,
+            "curation_ready": curation_ready, "journey_basis": basis, "prepare_obsidian": prepare_obsidian,
+            "preparation_mode": "contribution" if mode == "contributor" else target,
+            "export_command": "contribution-export" if mode == "contributor" else "workflow-export",
+            "recommendation": "client-memory-export.md" if dual_output else "Перенос памяти/",
             "semantic_review_required": True, "native_memory_applied": False}
+
+
+def validate_journey_ready(state, actor=None):
+    """Validate choice stages only; source, semantic and delivery checks remain mandatory."""
+    view = journey_view(state, actor)
+    require(view["export_choices_ready"], "Complete the current selection, shortlist and destination stages before export")
+    return view
 
 
 def render_journey_view(view):
@@ -120,4 +165,18 @@ def render_journey_view(view):
             lines.append("- " + (option["label"] if isinstance(option, dict) else option))
     elif view["awaiting_answer"]:
         lines += ["", "Жду ответа на предыдущий вопрос; доступные материалы можно обрабатывать дальше."]
+    elif view.get("next_action", {}).get("action") in {"discover_works", "show_shortlist", "select_works"}:
+        action = view["next_action"]
+        if action["action"] == "discover_works":
+            lines += ["", "Следующее действие агента: прочитать доступные выбранные материалы, найти полезные работы и навыки, сверить кандидатов с источниками и подготовить подборку. Если источники недоступны или кандидатов нет, показать это явно. Переход к выбору места сохранения пока закрыт."]
+        else:
+            result = action["shortlist"]
+            lines += ["", "Подборка полезных работ и навыков"]
+            for candidate in result["candidates"]:
+                lines += [f"- {candidate['title']}: {candidate['result']} Почему сохранить: {candidate['reason']}",
+                          "  Источники: " + "; ".join(r["locator"] for r in candidate["source_refs"])]
+            if not result["candidates"]:
+                lines.append(result["reason"])
+            elif action["action"] == "select_works":
+                lines.append("Сохраните выбор пользователя по каждому кандидату: оставить, исключить или отложить. Новые навыки выбираются отдельно от работ и готовых навыков.")
     return "\n\n".join(lines) + "\n"

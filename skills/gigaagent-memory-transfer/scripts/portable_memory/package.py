@@ -61,7 +61,7 @@ def write_new(path, data):
         handle.write(data if isinstance(data, bytes) else data.encode("utf-8"))
 
 
-def export_package(memory, output, *, assets=None, review=None):
+def export_package(memory, output, *, assets=None, review=None, selection=None, prepare_obsidian=False):
     validate_memory(memory)
     output = Path(output)
     require(not output.exists(), f"Output already exists: {output}")
@@ -69,6 +69,11 @@ def export_package(memory, output, *, assets=None, review=None):
     exported["records"] = [r for r in exported["records"] if r["review"]["decision"] != "exclude"]
     from .common_profile import validate_export_review
     validate_export_review(exported, review)
+    require(type(prepare_obsidian) is bool, "prepare_obsidian must be a boolean")
+    selected_assets = None
+    if selection is not None:
+        from .selection import validate_selection
+        selected_assets = validate_selection(exported, selection, assets=assets)
     excluded_count = len(memory["records"]) - len(exported["records"])
     ids = {r["id"] for r in exported["records"]}
     edges = [{"source": r["id"], **edge, "target_in_package": edge["target"] in ids}
@@ -91,7 +96,32 @@ def export_package(memory, output, *, assets=None, review=None):
             ref = f"[{target}]({target}.md)" if target in ids else f"{target} (вне пакета)"
             text += f"\n- {edge['relation']}: {ref}; основание: {edge['basis']}\n"
         payload[f"wiki/{record['id']}.md"] = text.encode("utf-8")
-    if assets is not None:
+    if prepare_obsidian:
+        # Standard relative Markdown links work in Obsidian and other readers.
+        # This is an optional organization inside the full package, not delivery.
+        lines = ["# Карта контекста", "", "Откройте эту папку как хранилище Obsidian или читайте Markdown обычным редактором.",
+                 "Подписка и синхронизация для чтения локальной папки не требуются.", ""]
+        for record in exported["records"]:
+            label = record["title"].replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]").replace("\n", " ")
+            lines.append(f"- [{label}]({record['id']}.md) — {record['scope']}")
+        if not exported["records"]:
+            lines.append("Структурированных заметок нет; выбранные исходники находятся в assets/.")
+        payload["wiki/_index.md"] = ("\n".join(lines) + "\n").encode("utf-8")
+        payload["Obsidian.md"] = ("# Мой контекст\n\n[Оглавление заметок](wiki/_index.md)\n\n"
+                                  "Исходники находятся в assets/, если вы выбрали их для переноса. "
+                                  "Синхронизация с облаком настраивается отдельно.\n").encode("utf-8")
+    if selected_assets is not None:
+        payload.update(selected_assets)
+        # Keep private omitted filenames, exclusion text fingerprints and review
+        # references in the LOCAL receipt rather than exporting them again.
+        payload["selection-report.json"] = json_bytes({
+            "format": "portable-selection-summary", "schema_version": 1,
+            "scope": selection["scope"], "record_ids": sorted(ids),
+            "asset_paths": sorted(selected_assets), "receipt_sha256": selection["receipt_sha256"],
+            "external_review_used": any(item["unchecked"] for item in selection["scan"].values()),
+            "limitations": ["Exact bytes and review coverage were checked; semantic conclusions depend on supplied reviewer evidence.",
+                            "Pattern checks do not guarantee absence of all secrets."]})
+    elif assets is not None:
         base = Path(assets)
         require(base.is_dir() and not base.is_symlink(), "assets must be a real directory")
         for file in sorted(base.rglob("*")):
@@ -102,6 +132,8 @@ def export_package(memory, output, *, assets=None, review=None):
                 payload[name] = file.read_bytes()
                 require(sum(map(len, payload.values())) <= MAX_TOTAL, "Package too large; split assets")
     from .skill_context import validate_skill_context
+    from .contributions import validate_projected_references
+    validate_projected_references(exported, payload)
     validate_skill_context(exported, payload)
     require(len(payload) <= MAX_FILES, "Too many files")
     require(len({k.casefold() for k in payload}) == len(payload), "Case-colliding filenames")
@@ -111,7 +143,9 @@ def export_package(memory, output, *, assets=None, review=None):
                 "package_id": str(uuid.uuid4()), "created_at": now(), "record_count": len(exported["records"]),
                 "excluded_record_count": excluded_count, "coverage": exported["coverage"],
                 "files": {safe_name(k): {"sha256": hashlib.sha256(v).hexdigest(), "bytes": len(v)} for k, v in payload.items()},
-                "warnings": ["Source archives and assets are not automatically redacted. Review their inclusion."] if assets else []}
+                "warnings": (["Selected assets are unchanged; pattern checks and supplied review evidence do not guarantee absence of all secrets."]
+                             if selected_assets else ["Source archives and assets are not automatically redacted. Review their inclusion."] if assets else []),
+                "organization": "obsidian_markdown" if prepare_obsidian else "portable_markdown"}
     if any(not e["target_in_package"] for e in edges):
         manifest["warnings"].append("Some relationships reference records outside this package.")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -174,6 +208,8 @@ def read_package(source):
     require(manifest.get("record_count") == len(memory["records"]), "Record count mismatch")
     require(manifest.get("coverage") == memory["coverage"], "Coverage mismatch")
     from .skill_context import validate_skill_context
+    from .contributions import validate_projected_references
+    validate_projected_references(memory, files)
     validate_skill_context(memory, files)
     return {"manifest": manifest, "memory": memory, "review": review, "files": files,
             "sha256": hashlib.sha256(raw).hexdigest()}

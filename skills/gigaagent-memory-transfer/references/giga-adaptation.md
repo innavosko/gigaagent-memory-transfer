@@ -1,5 +1,8 @@
 # Adapt the profile before exporting to GigaAgent
 
+The final user-facing operation is the enforced [workflow](workflow.md): locally reviewed contributions, category/file selection, current common review and actually shown overview. Low-level packaging commands below are developer utilities; they do not replace these gates.
+
+
 The aim is to preserve as much **supported, useful user context** as ordinary GigaAgent can store, without changing meaning to fit its memory rules. Its input remains only `import-instruction.md` and compliant profile Markdown; archives and skills remain unsupported. Follow [recipient-profiles.md](recipient-profiles.md) for the exact contract and native limits.
 
 ## Split meaning, not just files
@@ -65,7 +68,7 @@ After the actual semantic review, create a preview from the current memory, comm
 python scripts/memory_tool.py giga-preview --memory common-memory.json --common-store common.sqlite --projection giga-projection.json --out giga-preview.json
 ```
 
-The command saves a preview JSON and returns `{output, preview, native_memory_applied: false}`. **Display `preview.markdown` in the conversation before `giga-export`.** In the saved JSON the field is directly `markdown`. Include three understandable groups, adding a short evidence-based explanation where needed:
+The command saves a preview JSON and returns `{output, preview, native_memory_applied: false}`. **Display `preview.markdown` in the conversation before `workflow-export`.** In the saved JSON the field is directly `markdown`. Include three understandable groups, adding a short evidence-based explanation where needed:
 
 1. **Что войдёт:** the actual adapted facts and their category, with relevant scope and conditions.
 2. **Что останется отдельно:** each meaning that will not enter active memory, its reason and where it is actually preserved. Explicitly distinguish selected material kept separately from user-excluded content that is not retained; the label must not imply that every omission is saved. Name a real accessible source, previously created backup or working document. If preservation is not done, say so and identify the pending step; never invent a file or claim a proposed output already exists.
@@ -76,10 +79,10 @@ The generated preview is bound to the reviewed source/projection and includes re
 Feedback that changes records, source coverage, dispositions or material qualifications requires refreshed semantic QA, an updated common review when needed, a new preview and display of the changes. Do not edit preview hashes or reuse a stale file to bypass the check.
 
 ```text
-python scripts/memory_tool.py giga-export --memory common-memory.json --common-store common.sqlite --projection giga-projection.json --preview giga-preview.json --out client-memory-export.md --report giga-export-report.json --full-out selected-context-full.zip --assets selected-assets
+python scripts/memory_tool.py workflow-export --memory common-memory.json --common-store common.sqlite --journey-store migration.sqlite --selection selection.json --collection collection.json --source-coverage source-coverage.json --projection giga-projection.json --preview giga-preview.json --overview overview-accepted.json --assets selected-assets --out final-export --result delivery.json
 ```
 
-The command must produce both the full selected portable package and the adapted Markdown delivery. The ZIP uses `common-memory.json`, its current common review and the supplied selected assets, never the constrained projection. `--full-out` overrides the default `<profile-stem>-full.zip`; omitting it does not omit the package. An asset declaration is mandatory: choose exactly one of `--assets selected-assets` or `--no-assets --asset-scope-note "Actual profile-only scope or unavailable originals"`. The no-assets route needs the real explanation; do not use it to bypass preservation of selected available files. Reuse known choices, with no new whole-scope interview. Keep the full ZIP outside the native upload folder and verify its returned path/hash. Limits and omissions in the native projection must not remove selected records or assets from the full package. Privacy-excluded records remain excluded, and their text is not automatically redacted from raw originals.
+The command preserves the full selected source memory and selected originals separately from its bounded projection. The current selection receipt controls inclusion; original files containing excluded content must be omitted or replaced with an explicitly agreed cleaned copy. Keep the full ZIP outside native upload attachments. If no selected fact qualifies for ordinary GigaAgent, the workflow returns the full ZIP and explicitly reports an incomplete shared set; it never creates an empty profile.
 
 With no code execution, perform the same source/atom review and show the three groups manually before writing final Markdown; say program validation did not run. Create the full selected package with actual supported file tools or report it as unfinished. Neither route relaxes the ban on automatically importing temporary, clarification or reserve sections.
 

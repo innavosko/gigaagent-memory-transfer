@@ -16,7 +16,49 @@ from .sources import normalize_sources, resolve_identity, validate_source
 
 STATUSES = {"needs_identity", "needs_input", "needs_choice", "ready", "running",
             "waiting", "deferred", "collected", "failed"}
-ANSWER_KEYS = {"scope", "destination", "delivery", "recipient", "skill_packaging", "obsidian", "save_format"}
+ANSWER_KEYS = {"scope", "scope_version", "destination", "delivery", "recipient", "skill_packaging",
+               "obsidian", "prepare_obsidian", "save_format"}
+SCOPE_CATEGORIES = {"profile", "rules", "works", "skills"}
+
+
+def effective_scope(answers):
+    """Read old combined-profile choices without losing their formerly included rules."""
+    values = set(answers.get("scope", []))
+    if answers.get("scope_version", 1) == 1:
+        if "profile" in values:
+            values.add("rules")
+        if "projects" in values:
+            values.add("works")
+    return sorted(values & SCOPE_CATEGORIES)
+
+
+def answers_for_actor(state, actor):
+    return state["answers"] if actor == state["coordinator"] else state.get("actor_answers", {}).get(actor, {})
+
+
+def participant_role(state, actor):
+    participants = state.get("participants", [{"actor": state["coordinator"], "role": "main"}])
+    return next((p["role"] for p in participants if p["actor"] == actor), "worker")
+
+
+def shown_for_actor(state, actor):
+    return state["shown_questions"] if actor == state["coordinator"] else state.get("actor_shown_questions", {}).get(actor, [])
+
+
+def journey_basis(state, actor=None):
+    from .curation import curation_basis
+    actor = actor or state["coordinator"]
+    return curation_basis(state, actor, effective_scope(answers_for_actor(state, actor)))
+
+
+def _participants(value, actors):
+    require(isinstance(value, list) and value, "Participants must identify the agents, not their files")
+    require(all(isinstance(p, dict) and set(p) == {"actor", "role"} and
+                isinstance(p["actor"], str) and p["actor"].strip() and
+                p["role"] in {"main", "contributor"} for p in value), "Invalid participant")
+    require(len({p["actor"] for p in value}) == len(value), "Duplicate participant")
+    require(sum(p["role"] == "main" for p in value) == 1, "Exactly one main agent is required")
+    require(any(p["actor"] in actors for p in value), "No local participant registered")
 
 
 def _text(value, label):
@@ -27,10 +69,15 @@ def _answers(answers):
     require(isinstance(answers, dict) and not set(answers) - ANSWER_KEYS, "Unknown answer key")
     if "scope" in answers:
         require(isinstance(answers["scope"], list) and bool(answers["scope"]) and
-                all(x in {"profile", "projects", "skills", "history"} for x in answers["scope"]), "Invalid scope")
+                all(isinstance(x, str) and x in SCOPE_CATEGORIES | {"projects", "history"} for x in answers["scope"]), "Invalid scope")
+        require(len(set(answers["scope"])) == len(answers["scope"]), "Duplicate scope category")
+        if answers.get("scope_version", 1) == 2:
+            require(set(answers["scope"]) <= SCOPE_CATEGORIES, "Modern scope has four independent categories")
+    if "scope_version" in answers:
+        require(type(answers["scope_version"]) is int and answers["scope_version"] in {1, 2}, "Invalid scope version")
     if "destination" in answers:
         route = answers["destination"]
-        require(isinstance(route, dict) and route.get("kind") in {"upload", "drive", "folder"}, "Invalid destination")
+        require(isinstance(route, dict) and route.get("kind") in {"upload", "drive", "folder", "chat", "computer", "cloud"}, "Invalid destination")
         _text(route.get("label"), "destination.label")
     if "delivery" in answers:
         require(answers["delivery"] in {"as_ready", "together"}, "Invalid delivery choice")
@@ -44,6 +91,8 @@ def _answers(answers):
                 choice.get("choice") in {"existing", "create", "skip", "later"}, "Invalid Obsidian choice")
         if "location" in choice:
             _text(choice["location"], "obsidian.location")
+    if "prepare_obsidian" in answers:
+        require(type(answers["prepare_obsidian"]) is bool, "Invalid optional notes choice")
     if "save_format" in answers:
         require(answers["save_format"] in {"portable_bundle", "markdown", "obsidian_vault"}, "Invalid save format")
     check_no_secret_fields(answers)
@@ -120,9 +169,19 @@ def create_migration(config):
     require(len(set(actors)) == len(actors) and coordinator in actors, "Coordinator must be a registered actor")
     answers = copy.deepcopy(config.get("known_answers", {}))
     _answers(answers)
+    if "scope" in answers and "scope_version" not in answers:
+        # Old configurations used projects/history and a combined profile. New
+        # configurations may explicitly select just profile without adding rules.
+        if "scope_version" in config or not set(answers["scope"]) & {"projects", "history"}:
+            answers["scope_version"] = config.get("scope_version", 2)
+    _answers(answers)
+    participants = copy.deepcopy(config.get("participants", [{"actor": coordinator, "role": "main"}]))
+    _participants(participants, actors)
     state = {"format": "portable-memory-migration", "schema_version": 1,
              "id": config.get("id") or str(uuid.uuid4()), "revision": 0,
              "coordinator": coordinator, "actors": actors, "answers": answers,
+             "participants": participants, "actor_answers": {}, "actor_shown_questions": {}, "curation": {},
+             "choice_evidence": {coordinator: {k: {"source": "provided_context", "evidence": config.get("known_answers_evidence", "Explicit choices supplied when starting this session")} for k in answers}},
              "sources": normalize_sources(config.get("sources", [])), "jobs": [],
              "shown_questions": [], "events": [], "created_at": now()}
     _sync_jobs(state)
@@ -137,6 +196,23 @@ def validate_migration(state):
     require(isinstance(state.get("actors"), list) and state.get("coordinator") in state["actors"], "Invalid coordinator")
     require(all(isinstance(x, str) and x for x in state["actors"]) and len(set(state["actors"])) == len(state["actors"]), "Invalid actors")
     _answers(state.get("answers"))
+    if "participants" in state:
+        _participants(state["participants"], state["actors"])
+    for actor, answers in state.get("actor_answers", {}).items():
+        require(actor in state["actors"] and actor != state["coordinator"], "Unknown dialogue owner")
+        _answers(answers)
+    require(isinstance(state.get("curation", {}), dict), "Invalid curation ledger")
+    for actor, result in state.get("curation", {}).items():
+        from .curation import validate_decision, validate_result
+        require(actor in state["actors"] and isinstance(result, dict), "Invalid shortlist owner")
+        raw = {k: v for k, v in result.items() if k not in {"result_hash", "shown_evidence", "selection"}}
+        checked = validate_result(raw, basis=result.get("basis"), source_ids=result.get("checked_sources", []),
+                                  scope=SCOPE_CATEGORIES)
+        require(result.get("result_hash") == checked["result_hash"], "Shortlist content changed after review")
+        if "shown_evidence" in result:
+            _text(result["shown_evidence"], "shortlist display evidence")
+        if "selection" in result:
+            validate_decision(result["selection"], result)
     require(isinstance(state.get("sources"), list) and isinstance(state.get("jobs"), list), "Missing sources or jobs")
     source_ids = []
     observations = []
@@ -208,12 +284,44 @@ def apply_migration_event(state, event, *, expected_revision):
     require(type(expected_revision) is int and expected_revision == state["revision"], "Stale migration; reload the current store")
     updated = copy.deepcopy(state)
     actor, kind, data = event["actor"], event["type"], event["data"]
-    if kind in {"answer", "register_sources", "resolve_identity", "choose_input", "provide_input", "select_source", "question_shown", "journey_shown"}:
+    if kind in {"register_sources", "resolve_identity", "choose_input", "provide_input", "select_source", "question_shown", "participants"}:
         require(actor == state["coordinator"], "The coordinator records client choices and the shared inventory")
     if kind == "answer":
+        require(participant_role(state, actor) != "worker", "Workers do not own a user dialogue")
         require(data.get("key") in ANSWER_KEYS and "value" in data, "Invalid answer")
-        updated["answers"][data["key"]] = copy.deepcopy(data["value"])
-        _answers(updated["answers"])
+        _answers({data["key"]: data["value"]})
+        answers = updated["answers"] if actor == state["coordinator"] else updated.setdefault("actor_answers", {}).setdefault(actor, {})
+        if data["key"] == "save_format" and answers.get("save_format") == "obsidian_vault":
+            answers.setdefault("prepare_obsidian", True)
+        answers[data["key"]] = copy.deepcopy(data["value"])
+        if data["key"] == "scope":
+            answers["scope_version"] = data.get("scope_version", 1 if set(data["value"]) & {"projects", "history"} else 2)
+        _answers(answers)
+        updated.setdefault("choice_evidence", {}).setdefault(actor, {})[data["key"]] = {
+            "source": "user_answer" if data.get("user_evidence") else "caller_answer",
+            "evidence": data.get("user_evidence", "Explicit answer recorded by the host"), "event_id": event["id"]}
+    elif kind == "participants":
+        _text(data.get("user_evidence"), "The user's choice of participating agents and main agent")
+        _participants(data.get("participants"), state["actors"])
+        updated["participants"] = copy.deepcopy(data["participants"])
+    elif kind in {"curation_result", "curation_shown", "curation_decision"}:
+        from .curation import validate_decision, validate_result
+        require(participant_role(state, actor) != "worker", "Workers cannot record a user's shortlist")
+        ledger = updated.setdefault("curation", {})
+        basis = journey_basis(state, actor)
+        if kind == "curation_result":
+            owned = {j["source_id"] for j in state["jobs"] if actor == state["coordinator"] or j["owner"] == actor}
+            source_ids = [s["id"] for s in state["sources"] if s["selected"] and s["id"] in owned]
+            require(answers_for_actor(state, actor).get("skill_packaging") == "accept", "Agree the shortlist before preparing it")
+            ledger[actor] = validate_result(data, basis=basis, source_ids=source_ids, scope=effective_scope(answers_for_actor(state, actor)))
+        else:
+            result = ledger.get(actor)
+            require(result and result["basis"] == basis and result["result_hash"] == data.get("result_hash"), "Shortlist is missing or stale")
+            if kind == "curation_shown":
+                _text(data.get("display_evidence"), "Evidence that the shortlist or limitation was actually shown")
+                result["shown_evidence"] = data["display_evidence"]
+            else:
+                result["selection"] = validate_decision(data, result)
     elif kind == "register_sources":
         previous_sources = updated["sources"]
         observations = [o for s in updated["sources"] for o in s["observations"]]
@@ -314,13 +422,15 @@ def apply_migration_event(state, event, *, expected_revision):
             _reset(job, "ready" if job["input"] and source["identity_status"] == "verified" else _initial_status(source))
     elif kind == "journey_shown":
         from .guidance import journey_view
-        view = journey_view(state)
+        require(participant_role(state, actor) != "worker", "Workers do not own a user dialogue")
+        view = journey_view(state, actor)
         items = list(view["notices"])
         if view["question"]:
             items.append(view["question"])
         item_id = data.get("item_id")
         require(any(item["id"] == item_id for item in items), "Journey item is stale or already shown")
-        updated["shown_questions"].append(item_id)
+        ledger = updated["shown_questions"] if actor == state["coordinator"] else updated.setdefault("actor_shown_questions", {}).setdefault(actor, [])
+        ledger.append(item_id)
     elif kind == "question_shown":
         question = migration_view(state)["question"]
         require(question is not None and data.get("question_id") == question["id"], "Question is stale or already shown")

@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 
 from .delivery import checked_path
-from .model import digest, require, validate_memory
+from .model import digest, empty_memory, require, validate_memory
 from .package import MAX_FILE, MAX_FILES, MAX_TOTAL, json_bytes, safe_name, write_new
 
 
@@ -61,13 +61,79 @@ def _check_project(instruction, project):
             "Excluded instructions or projects cannot be required by a skill")
 
 
-def validate_skill_context(memory, payload, *, skill_ids=None, check_files=True):
+def _validate_transported_context(memory, payload, skill, *, check_files, depth):
+    """Validate the unchanged original binding in inverse-mapped source space.
+
+    File bytes, binding hashes and relative links are retained exactly. Current
+    rule/project records must be the deterministic relocation of those originals;
+    missing, excluded or changed dependencies cannot borrow their old binding.
+    """
+    require(depth < 8, "Too many nested context transports; prepare a reviewed flat source bundle")
+    proof = skill.get("project_context_transport")
+    fields = {"format", "schema_version", "participant_id", "contribution_id", "version", "original_skill_id",
+              "original_records", "known_record_ids", "asset_paths"}
+    require(isinstance(proof, dict) and set(proof) == fields
+            and proof["format"] == "portable-skill-context-transport" and type(proof["schema_version"]) is int
+            and proof["schema_version"] == 1, "Invalid transported project-context proof")
+    original = empty_memory()
+    original["records"] = copy.deepcopy(proof["original_records"])
+    validate_memory(original)
+    records = {r["id"]: r for r in original["records"]}
+    sid = proof["original_skill_id"]
+    require(sid in records and records[sid]["kind"] == "skill" and isinstance(records[sid]["value"], dict),
+            "Original transported skill is missing")
+    original_skill = records[sid]
+    original_base = safe_name(original_skill["value"].get("assets_path"))
+    paths = proof["asset_paths"]
+    require(isinstance(paths, dict) and paths, "Transported skill needs its original files")
+    for source_path, target_path in paths.items():
+        safe_name(source_path); safe_name(target_path)
+        require(source_path.startswith(original_base + "/"), "Unrelated file in skill transport map")
+    relative = [path[len("assets/"):] for path in paths if path.startswith("assets/")]
+    require(len(relative) == len(paths), "Transported source paths must be package assets")
+    from .contributions import namespace_memory
+    expected = namespace_memory(original, proof["participant_id"], proof["contribution_id"], version=proof["version"],
+                                originals_paths=relative, _include_context_proofs=False,
+                                _known_record_ids=proof["known_record_ids"])
+    expected_map = expected["metadata"]["contribution_projection"]
+    require(paths == expected_map["asset_paths"], "Transported path map differs from the deterministic relocation")
+    require(expected_map["record_ids"].get(sid) == skill["id"], "Transported skill identity differs")
+    actual = {r["id"]: r for r in memory["records"]}
+    def structural(record):
+        return {k: v for k, v in record.items()
+                if k not in {"review", "currency", "project_context_transport", "context_rebinding_required"}}
+    for projected in expected["records"]:
+        rid = projected["id"]
+        require(rid in actual and actual[rid]["review"]["decision"] != "exclude",
+                "Transported skill is missing a selected instruction or project")
+        require(structural(actual[rid]) == structural(projected),
+                "Transported skill dependency changed; rebuild its context from the new reviewed source")
+    inverse_payload = {}
+    if check_files:
+        for source_path, target_path in paths.items():
+            require(target_path in payload, "Missing transported project-context file: " + target_path)
+            inverse_payload[source_path] = payload[target_path]
+        current_base = skill["value"]["assets_path"]
+        require({p for p in payload if p.startswith(current_base + "/")} == set(paths.values()),
+                "Transported skill file inventory changed")
+    # Recursion supports a subsequent export of an already transported skill.
+    # At the innermost level, the existing validator checks the exact original
+    # Markdown references, source SKILL.md, scripts and snapshot fingerprint.
+    validate_skill_context(original, inverse_payload, skill_ids=[sid], check_files=check_files, _transport_depth=depth + 1)
+
+
+def validate_skill_context(memory, payload, *, skill_ids=None, check_files=True, _transport_depth=0):
     """Check that required rules AND their actual referenced files survived export."""
     records = {record["id"]: record for record in memory["records"]}
     for skill in memory["records"]:
         if skill_ids is not None and skill["id"] not in skill_ids:
             continue
         value = skill["value"]
+        if "project_context_transport" in skill:
+            require(skill["kind"] == "skill" and isinstance(value, dict) and "project_context" in value,
+                    "A project-context transport must belong to a bound skill")
+            _validate_transported_context(memory, payload, skill, check_files=check_files, depth=_transport_depth)
+            continue
         if skill["kind"] != "skill" or not isinstance(value, dict) or "project_context" not in value:
             continue
         binding = value["project_context"]

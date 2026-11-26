@@ -1,5 +1,8 @@
 # Получатель и формат
 
+Use the enforced [workflow](workflow.md) for final delivery; low-level packaging does not replace its gates.
+
+
 Эта версия экспортёра готовит данные только для **ГигаАгента** и **ГигаАгента Про (Ouroboros)**. Названия остальных продуктов допустимы как источники. Не предлагай их в выборе получателя.
 
 | Получатель | Что выдать | Что проверяет получатель |
@@ -64,13 +67,13 @@ Before final files, generate a preview:
 python scripts/memory_tool.py giga-preview --memory common-memory.json --common-store common.sqlite --projection giga-projection.json --out giga-preview.json
 ```
 
-The command returns `{output, preview, native_memory_applied: false}` and saves the preview itself. **Show `preview.markdown` in the conversation before calling `giga-export`** (the saved JSON field is directly `markdown`). Explain the V4 groups **«Что войдёт»**, **«Что останется отдельно»**, **«Что требует уточнения»**: actual ready facts; every excluded meaning and why, with its actual preserved source/location or unfinished preservation; missing information and unresolved questions. The host may add a concise source-grounded explanation where needed, but must not invent a saved backup or omit excluded meanings. A JSON file is not evidence that the user saw it. Ask only about unresolved meaningful decisions, preserving existing confirmations and explicit deferrals; do not demand approval of the entire profile again. Changes invalidate the preview and affected QA; review and display the updated version before finalization.
+The command returns `{output, preview, native_memory_applied: false}` and saves the preview itself. **Show `preview.markdown` in the conversation before calling `workflow-export`** (the saved JSON field is directly `markdown`). Explain the V4 groups **«Что войдёт»**, **«Что останется отдельно»**, **«Что требует уточнения»**: actual ready facts; every excluded meaning and why, with its actual preserved source/location or unfinished preservation; missing information and unresolved questions. The host may add a concise source-grounded explanation where needed, but must not invent a saved backup or omit excluded meanings. A JSON file is not evidence that the user saw it. Ask only about unresolved meaningful decisions, preserving existing confirmations and explicit deferrals; do not demand approval of the entire profile again. Changes invalidate the preview and affected QA; review and display the updated version before finalization.
 
 ```text
-python scripts/memory_tool.py giga-export --memory common-memory.json --common-store common.sqlite --projection giga-projection.json --preview giga-preview.json --out client-memory-export.md --report giga-export-report.json --full-out selected-context-full.zip --assets selected-assets
+python scripts/memory_tool.py workflow-export --memory common-memory.json --common-store common.sqlite --journey-store migration.sqlite --selection selection.json --collection collection.json --source-coverage source-coverage.json --projection giga-projection.json --preview giga-preview.json --overview overview-accepted.json --assets selected-assets --out final-export --result delivery.json
 ```
 
-The matching `--preview` is required. It binds the final export to the current reviewed content, not to a fabricated claim of user approval. Use new output paths. `--full-out` is optional only as a filename override: without it, the full package is still mandatory and uses `<profile-stem>-full.zip`. Declare the selected-file scope explicitly: use exactly one of `--assets selected-assets` or `--no-assets --asset-scope-note "Actual profile-only scope or unavailable originals"`. A no-assets declaration needs an actual nonempty scope note; it must not conceal selected available originals. Derive the declaration from existing user choices rather than asking the same scope questions again. With `--assets`, an optional `--asset-scope-note` can describe known gaps. The full package uses the common-reviewed memory and those files, while overlong/overflow native facts stay in the Markdown reserve. Inspect `full_package` and `handoff` separately. Only the two MD files appear in `handoff.upload_files`; the full ZIP, reports and user guide are not native import inputs. Invalid inputs or output collisions must not be described as completed dual export. `native_memory_applied: false` is expected. Without code execution, preserve the same two-result requirement using actual file tools, clearly state which checks did not run, and report any uncreated full package as unfinished rather than silently completing with only Markdown.
+A matching preview and the current shown/continued overview are required by `workflow-export`. Neither a generated JSON nor its hash is user consent. The workflow checks the exact selection, received source packets and current common review. Use a new output directory. Only two MD files enter ordinary GigaAgent; the ZIP is for the user or Pro. `native_memory_applied: false` is expected. Without code execution, explain which checks did not run and which files remain uncreated; do not call a partial result complete.
 
 ## GigaAgent: native import route
 
@@ -121,6 +124,6 @@ This checks the supplied host observations against the plan; it does not contact
 
 ## Obsidian and storage
 
-Ask whether an existing Obsidian vault should be used when the user is organizing a full context package and that choice is unknown. Offer normal Markdown folders, or defer organization. Obsidian is optional and does not require buying a cloud subscription for this workflow. A selected vault contains the selected Markdown, originals and relative links; verify the output files and their links. This is a portable file organization, not a live graph database or shared cross-agent memory service.
+Offer chat attachments, a computer folder or a cloud drive as delivery places. Obsidian is a separate optional setting (`prepare_obsidian`) that adds linked Markdown notes inside the full ZIP. Do not require a separate ownership question or a paid subscription. Verify links and actual delivery; this is file organization, not a shared memory service.
 
 Use [handoff.md](handoff.md) for complete portable package versions and their actual transfer to compatible receivers. Distinguish storage choice, connector availability and successful remote readback. Do not claim an Obsidian MCP, automatic cloud sync, working shared permissions or future notification from the fact that files were created. Ordinary GigaAgent receives only its actual compliant profile Markdown and import instruction; the portable ZIP/folder route does not apply to it.

@@ -1,5 +1,8 @@
 # Export commands
 
+The final user-facing operation is the enforced [workflow](workflow.md): locally reviewed contributions, category/file selection, current common review and actually shown overview. Low-level packaging commands below are developer utilities; they do not replace these gates.
+
+
 Run from the installed skill directory, using an available Python 3.10+ interpreter. No pip dependencies are required. Use the bundled code as shipped; do not rewrite it from memory. The host's execution environment provides Python, not the user's browser itself.
 
 For existing installed/available skills, use `skill-discover` and `skill-collect` through [instructions-and-skills.md](instructions-and-skills.md). This preserves selected originals and their inventory independently of drafting new skills from works. Add its reviewed records and selected assets to the chosen export; a supplied-folder inventory is not a full account export.
@@ -39,12 +42,12 @@ python scripts/memory_tool.py giga-template --memory common-memory.json --common
 python scripts/memory_tool.py giga-consolidation-template --projection giga-projection.json --out giga-consolidation.json
 python scripts/memory_tool.py giga-quality-template --projection giga-projection.json --out giga-quality.json
 python scripts/memory_tool.py giga-preview --memory common-memory.json --common-store common.sqlite --projection giga-projection.json --out giga-preview.json
-python scripts/memory_tool.py giga-export --memory common-memory.json --common-store common.sqlite --projection giga-projection.json --preview giga-preview.json --out client-memory-export.md --report giga-export-report.json --full-out selected-context-full.zip --assets selected-assets
+python scripts/memory_tool.py workflow-export --memory common-memory.json --common-store common.sqlite --journey-store migration.sqlite --selection selection.json --collection collection.json --source-coverage source-coverage.json --projection giga-projection.json --preview giga-preview.json --overview overview-accepted.json --assets selected-assets --out final-export --result delivery.json
 ```
 
 Between commands, split and consolidate the actual projection entries; complete the source-grounded consolidation audit and put it in `projection.consolidation`; then perform and insert the projection quality review. Regenerate quality after consolidation changes. Display `preview.markdown` in the conversation before the final command. Template generation is not semantic review or approval.
 
-An explicit asset scope is required: exactly one of `--assets selected-assets` or `--no-assets --asset-scope-note "Actual profile-only scope or unavailable originals"`. Use actual selected originals, or the true reason there are none. Do not point `--assets` at an unreviewed whole workspace.
+The enforced workflow requires a current selection receipt for records and originals. Pass `--assets` only for its actual source folder; omit it if the reviewed inventory is empty. The lower-level `giga-export` retains its legacy `--no-assets --asset-scope-note` API, but it does not validate the full dialogue. Do not omit selected available files to satisfy a check.
 
 The result exposes `user_delivery_files` in final presentation order: profile MD, instruction MD, full ZIP. `gigaagent_upload_files` contains only the two MD files. Use returned `import_message`, `pro_message` and `pro_instructions` inline; `handoff.guide` is null and no additional NEXT_STEPS download is required. Verify actual retrievability, then deliver as specified in [completion.md](completion.md). Native memory is not applied by export.
 

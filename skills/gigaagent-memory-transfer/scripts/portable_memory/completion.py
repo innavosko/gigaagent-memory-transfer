@@ -1,6 +1,6 @@
 """Prepare a concrete receiver handoff from real, validated export files.
 
-This module copies supplied files and writes next steps. It does not connect to a
+This module copies supplied files and returns import messages. It does not connect to a
 receiving account, install a skill, or claim that native memory was written.
 """
 import hashlib
@@ -121,8 +121,12 @@ def import_message(target, names):
 
 def _instructions(target):
     if target == "gigaagent":
-        return ("Откройте чат в ГигаАгенте и прикрепите два Markdown-файла: профиль и import-instruction.md. "
-                "Отправьте сообщение для импорта и дождитесь итога: какие сведения сохранены и что осталось сделать. "
+        return ("Откройте новый чат в ГигаАгенте и прикрепите два Markdown-файла: профиль и import-instruction.md. "
+                "Отправьте сообщение для импорта и дождитесь ответа агента-получателя: что сохранено, "
+                "что проверено чтением и что осталось сделать. Разрешите выявленные противоречия в диалоге. "
+                "Затем повторите импорт в чате с Кроссом: прикрепите те же два файла и отправьте то же сообщение. "
+                "У Кросса и обычного агента разная память. Каждый проверяет и сохраняет сведения отдельно; "
+                "успешный импорт в одном чате не подтверждает импорт в другом. "
                 "Полный ZIP выбранного контекста сохраните у себя.")
     return ("Откройте Skills в Ouroboros. В настольном приложении установите и включите Amberkeep: carry memory. "
             "В каталоге ищите Amberkeep. Прикрепите ZIP с вашими данными или отдельные файлы. "
