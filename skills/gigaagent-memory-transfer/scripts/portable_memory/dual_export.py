@@ -158,7 +158,7 @@ def export_giga_bundle(memory, review, projection, preview, *, output, report,
             "full_package_verified": True,
             "import_message": handoff["import_message"],
             "pro_message": import_message("gigaagent_pro", [full.name]),
-            "pro_instructions": "Полный ZIP сохраните себе или передайте в ГигаАгент Про (Ouroboros): Skills → Amberkeep: carry memory (каталог Amberkeep); установите или включите навык. Маршрут в реальном аккаунте ещё не проверен.",
+            "pro_instructions": "Полный ZIP выбранного контекста сохраните у себя. Для переноса в ГигаАгент Про (Ouroboros) откройте Skills в настольном приложении, установите и включите Amberkeep: carry memory. В каталоге ищите Amberkeep. Прикрепите саму выгрузку с вашими данными и отправьте сообщение для импорта. Когда агент предложит, что и куда сохранить, подтвердите выбор и дождитесь результата проверки.",
             "handoff": handoff, "user_delivery_files": user_files,
             "gigaagent_upload_files": report_data["gigaagent_upload_files"],
             "delivery": "local_files_prepared", "native_memory_applied": False}

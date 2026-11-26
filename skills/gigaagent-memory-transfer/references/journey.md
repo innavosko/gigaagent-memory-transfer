@@ -4,13 +4,15 @@ Use this reference when starting or resuming a multi-source migration. Match the
 
 ## Visible role and choices
 
+Use the V4 user-facing terms: **«агент-отправитель»** prepares the export and leads the dialogue; **«агент-получатель»** receives the actual files. The sender can also be the main coordinator. For several sources explain: **«Соберите материалы у одного агента-отправителя. Здесь вы получите общий профиль — сведения о вас, ваши предпочтения и правила работы — и итоговый комплект файлов»**. The user does not need to merge profiles manually or install this skill at every source.
+
 The agent leads the conversation, rather than waiting for the user to name every feature. At a relevant start, offer to prepare an export; an explicit export request already starts that work. Announce the actual role: one selected source can be reviewed and packaged here in one pass; several selected sources need one main coordinator that compares the combined profile. “One pass” means no cross-source coordination, not no review or no questions. If this agent is only a source contributor, say so and name the known coordinator. Do not create competing final packages.
 
 Ask which receiving product is intended before deciding its format. Only GigaAgent and GigaAgent Pro (Ouroboros) are receiving targets in this edition; use [recipient-profiles.md](recipient-profiles.md). Offer to find useful works and conversations, then suggest which results can become skills. Accepting the offer authorizes candidate preparation within already available sources, not connecting more accounts or installing everything. Respect a selected profile-only scope, previous refusal, or deferral.
 
 Separate three choices: **receiving product**, **storage place**, **organization/output format**. Offer a named folder, a file download, or the user's cloud; do not assume Google or Yandex. Explicitly ask about existing Obsidian use if unknown and relevant to organizing the collection, offering an ordinary Markdown folder or “later”. Record an answer once and reuse it. A vault is optional and does not require a paid cloud subscription or an MCP. For a narrow profile-only request, do not make a vault, full backup or connections prerequisite to useful work.
 
-At material selection, show the user the archive explanation from [source-archives.md](source-archives.md): useful information can be extracted from available conversations, but full ChatGPT/Claude chats must be separately requested and downloaded while account access remains available. Continue independent work while an archive is being prepared.
+When discussing sources and material selection, use [source-archives.md](source-archives.md): **«Из бесед переносим контекст, а не сами чаты»** and **«Контекст бесед и архив чатов — разные материалы»**. An archive is optional for already available context; requesting original chats is a separate service-settings action, not a chat command or a selection checkbox. Request and download originals while account access remains available. Continue independent work while an archive is being prepared.
 
 ## Guided view for the conversation
 
@@ -35,6 +37,8 @@ Supported `answer` keys extend the existing `scope`, `destination`, `delivery` c
 
 Sources still use the source registration/identity events below, not a made-up `answer` payload. For an unknown exact directory, first record the user's general choice and ask its location only when needed. A change to the receiving target may require changing its incompatible format; do not silently claim the old format works. New source inventory changes the role announcement and invalidates the common-profile check independently of these conversational choices.
 
+Use the V4 stage names naturally in the dialogue: **«Укажите источники контекста»**, **«Выберите материалы для переноса»**, **«Выберите место сохранения»**, **«Проверьте подготовленный контекст»**, **«Сохраните готовый экспорт»**, **«Передайте контекст новому агенту»**. Lead these stages without making the user issue a separate command for each one.
+
 ## Start with known information
 
 Read the request, provided files, prior answers and supplied migration state. Infer a proposed source map from this evidence. Do not ask the user to restate known choices or complete a connection questionnaire before useful work can start.
@@ -45,7 +49,7 @@ Web and desktop can show one verified account dataset; local Code projects, acco
 
 For a combined profile, use one main coordinator and [common-profile.md](common-profile.md). Example: the current work Codex coordinates its available context, a personal ChatGPT export and selected Claude Code project files. Each source can provide raw material or a prepared capture; the exporting skill need not be installed everywhere. Preserve working/personal/project scopes. A completed source capture is not a complete combined bundle.
 
-Show the map briefly and ask at most one high-impact missing question at a time, with its reason. Example: “Is that the same ChatGPT account in the browser and desktop app? This prevents requesting the same archive twice.” If independent work can proceed, continue it. Let the user defer a source, skip it or provide files manually; do not interpret silence as acceptance.
+Show the map briefly and ask at most one high-impact missing question at a time, with its reason. Example: “Веб- и настольная версии показывают историю одного аккаунта? Это поможет не запрашивать одну и ту же выгрузку дважды. Отдельные проекты и файлы проверим отдельно.” If independent work can proceed, continue it. Let the user defer a source, skip it or provide files manually; do not interpret silence as acceptance.
 
 ## Obtain only what the next step needs
 

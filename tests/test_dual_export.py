@@ -71,7 +71,7 @@ class DualExportTests(unittest.TestCase):
         self.assertEqual([self.profile.name, "import-instruction.md"], result["handoff"]["upload_files"])
         self.assertEqual({self.profile.name, "import-instruction.md"}, {p.name for p in self.handoff.iterdir()})
         self.assertIn(self.profile.name, result["import_message"])
-        self.assertIn(self.full.name, result["pro_message"])
+        self.assertIn("для приложенной выгрузки с моими данными", result["pro_message"])
         self.assertFalse(result["native_memory_applied"])
         self.assertFalse(result["full_package"]["upload_to_gigaagent"])
 
@@ -92,7 +92,7 @@ class DualExportTests(unittest.TestCase):
         self.assertEqual(2, result["full_package"]["asset_count"])
         self.assertEqual({self.profile.name, "import-instruction.md"}, {p.name for p in self.handoff.iterdir()})
         self.assertIn(self.profile.name, result["import_message"])
-        self.assertIn(self.full.name, result["pro_message"])
+        self.assertIn("для приложенной выгрузки с моими данными", result["pro_message"])
         self.assertEqual({str(p.relative_to(assets)): p.read_bytes() for p in (project, skill)}, original)
 
     def test_history_and_pending_context_are_preserved_but_user_exclusions_are_not_exported(self):

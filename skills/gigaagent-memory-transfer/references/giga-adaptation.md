@@ -33,7 +33,7 @@ Assign each meaning its actual disposition: `ready`, `clarify`, `temporary` or `
 
 Do not fill this with synthetic examples, generic “checked” notes or automatic approvals. In the projection's existing `quality.note`, describe the real atomization and coverage check: which mixed clauses were separated; where each meaningful clause ended up; evidence, scope, dates and decisions checked; missing rules, exclusions and source locations. This is a concrete review note, not a magic boolean or proof of semantic correctness. Use an independent checker when available; otherwise identify the same model's second pass honestly. Check every atom and the whole profile for meaning, duplicates and contradictions after rewriting.
 
-Preserve valid user confirmations and deferrals. Splitting a sentence does not require re-interviewing the user about unchanged meanings. A changed meaning or unresolved contradiction needs a focused question; a fresh hash alone cannot renew approval.
+Preserve valid user confirmations and deferrals. Use the V4 wording **«Уже согласованные сведения без изменений подтверждать заново не нужно»**; a valid deferral can be **«Этот пункт пока не включайте в перенос, я решу позже»**. Splitting a sentence does not require re-interviewing the user about unchanged meanings. A changed meaning or unresolved contradiction needs a focused question; a fresh hash alone cannot renew approval.
 
 Category limits are ceilings, not quotas. Do not invent entries, combine unrelated facts into a crowded record, move a fact to a false category, shorten away conditions, or disguise historical/temporary context to fit. Keep useful overflow in reserve. Do not export secrets, hidden provider instructions or facts the user asked to forget; report the class of omission without reproducing the excluded content.
 
@@ -67,9 +67,9 @@ python scripts/memory_tool.py giga-preview --memory common-memory.json --common-
 
 The command saves a preview JSON and returns `{output, preview, native_memory_applied: false}`. **Display `preview.markdown` in the conversation before `giga-export`.** In the saved JSON the field is directly `markdown`. Include three understandable groups, adding a short evidence-based explanation where needed:
 
-1. **Войдёт в память:** the actual adapted facts and their category, with relevant scope and conditions.
-2. **Не войдёт:** each excluded meaning, its reason and where it is actually preserved. Name a real accessible source, previously created backup or working document. If preservation is not done, say so and identify the pending step; never invent a file or claim a proposed output already exists.
-3. **Не хватает / нужно уточнить:** inaccessible originals, missing rules and unresolved decisions; say which require an answer and which are explicitly deferred. Do not repeat the entire profile interview.
+1. **Что войдёт:** the actual adapted facts and their category, with relevant scope and conditions.
+2. **Что останется отдельно:** each meaning that will not enter active memory, its reason and where it is actually preserved. Explicitly distinguish selected material kept separately from user-excluded content that is not retained; the label must not imply that every omission is saved. Name a real accessible source, previously created backup or working document. If preservation is not done, say so and identify the pending step; never invent a file or claim a proposed output already exists.
+3. **Что требует уточнения:** inaccessible originals, missing rules and unresolved decisions; say which require an answer and which are explicitly deferred. Do not repeat the entire profile interview.
 
 The generated preview is bound to the reviewed source/projection and includes ready/excluded records, counts, limitations and split-source mappings. Its JSON does not prove that the user saw the preview, consented, or that native memory was written. The host must show it. If there is no unresolved decision and prior scope is still valid, continue without demanding blanket approval. If a material question remains, ask that focused question and continue independent work; wait for the answer or the user's explicit deferral before finalizing the affected decision.
 
