@@ -6,13 +6,20 @@ migration store. Generating this view never means a notice was shown or accepted
 import copy
 
 from .migration import (answers_for_actor, effective_scope, journey_basis, migration_view,
-                        participant_role, shown_for_actor, validate_migration)
+                        participant_role, participants_ready, participants_question, raw_answers_for_actor,
+                        role_question, shown_for_actor, validate_migration)
+from .destinations import destination_missing
 from .model import digest, require
 
 
 def _question(key, title, why, options, suffix=""):
     return {"id": "journey:" + key + suffix, "answer_key": key,
             "title": title, "why": why, "options": options}
+
+
+def _locations_known(source):
+    locations = source.get("locations", [])
+    return bool(locations) and all(location["kind"] != "unknown" for location in locations)
 
 
 def journey_view(state, actor=None):
@@ -27,7 +34,7 @@ def journey_view(state, actor=None):
         selected = [s for s in selected if s["id"] in owned]
     participants = state.get("participants", [{"actor": state["coordinator"], "role": "main"}])
     role = participant_role(state, actor)
-    mode = "single_sender" if role == "main" and len(participants) == 1 else role
+    mode = role
     role_key = digest({"actor": actor, "participants": participants})[:16]
     roles = {
         "single_sender": "Я — единственный агент-отправитель. Помогу выбрать доступные мне материалы, проверю их и подготовлю итоговый комплект. У одного агента может быть несколько источников: аккаунт, проекты, папки на компьютере и в облаке.",
@@ -35,9 +42,27 @@ def journey_view(state, actor=None):
         "contributor": "Я — вспомогательный агент-отправитель. Помогу выбрать и проверить только доступные мне данные, затем подготовлю часть для главного агента-отправителя. Итоговый комплект и общий профиль подготовит он после получения согласованных частей.",
         "worker": "Обрабатываю назначенные материалы; диалог ведёт агент-отправитель."
     }
+    role_confirmed = mode in {"single_sender", "main", "contributor"}
+    roster_confirmed = participants_ready(state, actor)
+    unconfirmed = {k: copy.deepcopy(v) for k, v in raw_answers_for_actor(state, actor).items() if k not in answers}
+    if mode == "unknown" or role_confirmed and not roster_confirmed:
+        item = role_question(state, actor) if mode == "unknown" else participants_question(state, actor)
+        pending = item if item["id"] in shown_for_actor(state, actor) else None
+        question = None if pending else item
+        return {**base, "coordinator": state["coordinator"], "role": mode,
+                "role_confirmed": role_confirmed, "participants_confirmed": roster_confirmed,
+                "known_choices": copy.deepcopy(answers), "unconfirmed_choices": unconfirmed,
+                "notices": [], "source_locations": [], "automatic_actions": [],
+                "question": question, "awaiting_answer": pending, "export_choices_ready": False,
+                "effective_scope": effective_scope(answers), "scope_version": answers.get("scope_version", 1),
+                "participants": copy.deepcopy(participants),
+                "next_action": {"action": "await_answer", "question_id": item["id"]} if pending else {"action": "ask", "question": item},
+                "curation_ready": False, "journey_basis": journey_basis(state, actor), "prepare_obsidian": False,
+                "preparation_mode": None, "export_command": None, "recommendation": None,
+                "semantic_review_required": True, "native_memory_applied": False}
     notices = [{"id": "journey:role:" + role_key, "kind": "role", "message": roles[mode]}]
     location_map = [{"source_id": s["id"], "label": s["label"], "interfaces": copy.deepcopy(s["surfaces"]),
-                     "locations": copy.deepcopy(s.get("locations", [])), "inventory_checked": "locations" in s}
+                     "locations": copy.deepcopy(s.get("locations", [])), "inventory_checked": _locations_known(s)}
                     for s in selected]
     if any(surface["interface"] in {"desktop", "cli"} for s in selected for surface in s["surfaces"]):
         notices.append({"id": "journey:locations:" + digest(location_map)[:16], "kind": "source_locations", "message":
@@ -73,17 +98,17 @@ def journey_view(state, actor=None):
                              proposal_is_consent=False)
     if not selected:
         questions.append(_question("sources", "Какие беседы, проекты и файлы включить?", "Проверьте список доступных источников и добавьте пропущенное. Уже названные материалы повторно перечислять не нужно.", []))
-    unchecked_desktop = [s for s in selected if "locations" not in s and any(
+    unchecked_desktop = [s for s in selected if not _locations_known(s) and any(
         surface["interface"] in {"desktop", "cli"} for surface in s["surfaces"])]
     if unchecked_desktop:
         questions.append(_question("source_locations", "Из настольного приложения переносим только историю аккаунта или также файлы на компьютере и в облаке?", "Уточню только неизвестные места: " + ", ".join(s["label"] for s in unchecked_desktop) + ". Уже названные папки и источники использую без повторного вопроса.",
                                    ["Только история аккаунта", "Добавить локальные папки", "Добавить облачные файлы", "Указать и локальные, и облачные файлы"],
-                                   ":" + digest([s["id"] for s in unchecked_desktop])[:16]))
+                                   ":" + digest([{ "id": s["id"], "locations": s.get("locations", []) } for s in unchecked_desktop])[:16]))
     scope = effective_scope(answers)
     if set(scope) & {"works", "skills"} and "skill_packaging" not in answers:
-        questions.append(_question("skill_packaging", "Показать полезные работы и предложить, что оформить в навык?", "Покажу короткую подборку: что сохранить как материалы, а что можно оформить в навык. Сначала согласуем кандидатов.", [
+        questions.append(_question("skill_packaging", "Показать подборку полезных работ и навыков?", "Найду полезные работы и готовые навыки в доступных материалах. Создание новых навыков согласуем отдельно по каждому кандидату; от него можно отказаться и сохранить сами работы.", [
             {"label": "Да, покажи подборку", "value": "accept"},
-            {"label": "Сохранить материалы без новых навыков", "value": "decline"},
+            {"label": "Без подборки — сохранить уже выбранное", "value": "decline"},
             {"label": "Вернуться позже", "value": "later"}], ":" + digest(scope)[:12]))
     curation = state.get("curation", {}).get(actor)
     basis = journey_basis(state, actor)
@@ -91,11 +116,15 @@ def journey_view(state, actor=None):
     curation_needed = bool(set(scope) & {"works", "skills"} and answers.get("skill_packaging") == "accept")
     curation_ready = not curation_needed or bool(current_curation and current_curation.get("shown_evidence") and
         (current_curation["outcome"] != "candidates" or current_curation.get("selection")))
-    if "destination" not in answers:
+    destination_gaps = destination_missing(answers.get("destination"))
+    if destination_gaps:
         questions.append(_question("destination", "Где сохранить результат?", "Выберите удобный способ забрать готовые файлы. Для папки на компьютере уточню путь; для облака — хранилище и папку, затем проверю доступ.", [
             {"label": "Файлами в чате", "value": {"kind": "upload", "label": "Скачать из текущего чата"}},
             {"label": "На компьютере — укажите папку", "kind": "folder"},
-            {"label": "В моём облаке — Google Диск, Яндекс Диск, Mail, OneDrive или другое", "kind": "drive"}], ":" + digest(scope)[:12]))
+            {"label": "В моём облаке — Google Диск, Яндекс Диск, Mail, OneDrive или другое", "kind": "drive"}], ":" + digest({"scope": scope, "destination": answers.get("destination")})[:12]))
+        if "destination" in answers:
+            questions[-1].update(title="Уточните место сохранения готовых файлов", missing_fields=destination_gaps,
+                why="Способ сохранения уже выбран. Осталось указать: " + ", ".join({"path": "путь к папке на компьютере", "provider": "облачное хранилище", "folder": "папку или её идентификатор"}.get(k, k) for k in destination_gaps) + ".")
         questions[-1]["optional_settings"] = [{"answer_key": "prepare_obsidian", "default": False,
             "label": "Дополнительно подготовить связанные Markdown-заметки для Obsidian внутри полного ZIP"}]
     format_invalid = (dual_output and answers.get("save_format") not in {None, "markdown"}) or (
@@ -118,8 +147,8 @@ def journey_view(state, actor=None):
     pending = next((q for q in questions if q["id"] in shown), None)
     question = None if pending else (questions[0] if questions else None)
     offer_resolved = not (set(scope) & {"works", "skills"}) or "skill_packaging" in answers
-    ready = bool(scope and "destination" in answers and offer_resolved and curation_ready and
-                 not format_invalid and mode != "worker")
+    ready = bool(role_confirmed and roster_confirmed and scope and selected and not unchecked_desktop and
+                 not destination_gaps and offer_resolved and curation_ready and not format_invalid)
     if not curation_ready and (not questions or questions[0].get("answer_key") not in {"scope", "sources", "source_locations"}):
         question = pending = None
         action = ("discover_works" if not current_curation else "show_shortlist" if not current_curation.get("shown_evidence")
@@ -136,7 +165,9 @@ def journey_view(state, actor=None):
     prepare_obsidian = answers.get("prepare_obsidian", answers.get("obsidian", {}).get("choice") in {"existing", "create"}
                                    or answers.get("save_format") == "obsidian_vault")
     return {**base, "coordinator": state["coordinator"], "role": mode,
-            "known_choices": copy.deepcopy(answers), "notices": [n for n in notices if n["id"] not in shown],
+            "role_confirmed": role_confirmed, "participants_confirmed": roster_confirmed,
+            "known_choices": copy.deepcopy(answers), "unconfirmed_choices": unconfirmed,
+            "notices": [n for n in notices if n["id"] not in shown],
             "source_locations": location_map,
             "question": question, "awaiting_answer": pending, "export_choices_ready": ready,
             "effective_scope": scope, "scope_version": answers.get("scope_version", 1),
@@ -151,7 +182,7 @@ def journey_view(state, actor=None):
 def validate_journey_ready(state, actor=None):
     """Validate choice stages only; source, semantic and delivery checks remain mandatory."""
     view = journey_view(state, actor)
-    require(view["export_choices_ready"], "Complete the current selection, shortlist and destination stages before export")
+    require(view["export_choices_ready"], "Confirm the sender role, participating agents, sources, current selection, shortlist and destination before export")
     return view
 
 
@@ -164,7 +195,10 @@ def render_journey_view(view):
         for option in question["options"]:
             lines.append("- " + (option["label"] if isinstance(option, dict) else option))
     elif view["awaiting_answer"]:
-        lines += ["", "Жду ответа на предыдущий вопрос; доступные материалы можно обрабатывать дальше."]
+        if view["awaiting_answer"].get("answer_key") in {"role_choice", "participating_agents", "scope"}:
+            lines += ["", "Жду вашего ответа. К выбору и обработке материалов пока не перехожу."]
+        else:
+            lines += ["", "Жду ответа на предыдущий вопрос; согласованные доступные материалы можно обрабатывать дальше."]
     elif view.get("next_action", {}).get("action") in {"discover_works", "show_shortlist", "select_works"}:
         action = view["next_action"]
         if action["action"] == "discover_works":

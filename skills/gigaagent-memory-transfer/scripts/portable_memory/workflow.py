@@ -10,6 +10,7 @@ from pathlib import Path
 from .common_profile import validate_export_review
 from .contributions import collection_inputs, collection_view
 from .curation import enforce_curation_selection
+from .destinations import normalize_destination, validate_delivered_location
 from .guidance import validate_journey_ready
 from .model import digest, empty_memory, require, text_field
 from .package import export_package, json_bytes, safe_name, write_new
@@ -166,6 +167,7 @@ def export_workflow(memory, review, journey, selection, collection, overview, *,
                   "gigaagent_upload_files": [], "native_memory_applied": False}
     result.update(overview_basis=current["basis"], delivery="local_files_prepared", attachments_verified=False)
     result["delivery_template"] = {"format": "portable-user-delivery", "overview_basis": current["basis"],
+        "destination": normalize_destination(view["known_choices"]["destination"]),
         "files": [{"path": name, "sha256": hashlib.sha256(Path(name).read_bytes()).hexdigest(),
                    "method": None, "locator": None, "evidence_ref": None, "accessible": False}
                   for name in result["user_delivery_files"]]}
@@ -175,6 +177,8 @@ def export_workflow(memory, review, journey, selection, collection, overview, *,
 def verify_user_delivery(result, receipt):
     expected = result["delivery_template"]
     require(receipt.get("format") == expected["format"] and receipt.get("overview_basis") == expected["overview_basis"], "Delivery refers to another export")
+    destination = normalize_destination(expected.get("destination"))
+    require(receipt.get("destination") == destination, "Delivery destination differs from the reviewed choice")
     rows = receipt.get("files", [])
     require(len(rows) == len(expected["files"]) and {r.get("path") for r in rows} == {r["path"] for r in expected["files"]}, "Each promised file needs a delivery result")
     indexed = {row["path"]: row for row in expected["files"]}
@@ -184,5 +188,6 @@ def verify_user_delivery(result, receipt):
         require(row.get("method") in {"chat_attachment", "local_file", "cloud_verified"} and row.get("accessible") is True, "File delivery has not been verified")
         text_field(row.get("locator"), "Actual accessible file locator")
         text_field(row.get("evidence_ref"), "Actual delivery tool/read evidence")
+        validate_delivered_location(destination, row)
     return {"delivery": "host_reported_accessible", "files": len(rows), "native_memory_applied": False,
             "limitation": "External access is attested by the host tool evidence, not independently verified by this offline program."}

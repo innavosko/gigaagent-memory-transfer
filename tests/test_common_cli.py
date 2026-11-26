@@ -6,6 +6,7 @@ import unittest
 from portable_memory.migration import MigrationStore, create_migration
 from portable_memory.common_profile import CommonStore
 from portable_memory.package import load_json
+from journey_fixtures import with_user_choices
 from scripts.demo_common_profile import (CLIJourney, COORDINATOR, confirmed, demo,
                                         memory_of, record)
 
@@ -32,7 +33,7 @@ class CommonCLITests(unittest.TestCase):
             "known_answers": {"scope": ["profile"], "destination": {"kind": "upload", "label": "Fictional receiving chat"},
                               "delivery": "as_ready"},
             "sources": [self.observation("work-observation", "work-context", previous)]}
-        migration = MigrationStore.create(self.root / "migration.sqlite", create_migration(config))
+        migration = MigrationStore.create(self.root / "migration.sqlite", create_migration(with_user_choices(config)))
         flow.cli("common-create", "--store", flow.store, "--coordinator", COORDINATOR,
                  "--previous", previous, "--allow-partial", "--scope-note", "Fictional user's chosen partial input scope",
                  "--migration-store", migration.path)

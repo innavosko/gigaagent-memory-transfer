@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from portable_memory.errors import ValidationError
+from journey_fixtures import with_user_choices
 from portable_memory.collection import collect_job
 from portable_memory.migration import (MigrationStore, apply_migration_event,
                                        create_migration, migration_view,
@@ -29,12 +30,15 @@ def observed(oid, *, identity=True, path="history.zip", interface="web", selecte
 
 
 def state_for(*sources, answers=None):
-    return create_migration({"coordinator": "coordinator", "actors": ["coordinator", "worker"],
+    return create_migration(with_user_choices({"coordinator": "coordinator", "actors": ["coordinator", "worker"],
                              "known_answers": {"scope": ["history"]} if answers is None else answers,
-                             "sources": list(sources)})
+                             "sources": list(sources)}))
 
 
 def event(kind, data, actor="coordinator"):
+    if kind == "answer":
+        data = {**data, "user_text": "Fictional user explicitly chooses " + str(data),
+                "user_evidence": "synthetic:changed-choice-message"}
     return {"id": str(uuid.uuid4()), "actor": actor, "type": kind, "data": data}
 
 

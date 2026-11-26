@@ -4,7 +4,7 @@ Use this before producing a portable package and whenever an included source or 
 
 ## One coordinator, several source captures
 
-Choose one main agent from the actual conversation and preserve that role. For example, the current work Codex can coordinate materials from its working context, the user's personal ChatGPT account and a selected Claude Code project. Source identities and scopes come from evidence; interface names alone do not establish distinct datasets. Do not assume a Claude account archive includes all Code project files or local instructions.
+Use the main agent explicitly chosen by the user and preserve that role. If the role is unknown, resolve it through [journey.md](journey.md) before selecting materials; do not appoint the current agent by default. For example, the user may choose the current work Codex to coordinate materials from its working context, a personal ChatGPT account and a selected Claude Code project. Source identities and scopes come from evidence; interface names alone do not establish distinct datasets. Do not assume a Claude account archive includes all Code project files or local instructions.
 
 The user can provide raw archives, readable text or original files directly to the coordinator. A source-side export skill is optional. Treat prepared source records as a **capture**, not a ready combined bundle. Preserve source provenance, scopes, accessible evidence and missing coverage. Source-side confirmations must reflect real user decisions; a newly extracted file cannot declare itself the trusted previous profile.
 

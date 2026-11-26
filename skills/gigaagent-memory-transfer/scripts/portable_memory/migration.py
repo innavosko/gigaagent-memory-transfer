@@ -32,13 +32,118 @@ def effective_scope(answers):
     return sorted(values & SCOPE_CATEGORIES)
 
 
-def answers_for_actor(state, actor):
+def raw_answers_for_actor(state, actor):
     return state["answers"] if actor == state["coordinator"] else state.get("actor_answers", {}).get(actor, {})
 
 
-def participant_role(state, actor):
+def answers_for_actor(state, actor):
+    """Only actual, evidenced user choices advance the conversation.
+
+    Old guessed/default values remain recoverable, but are proposals, not consent.
+    Legacy receipts without a content binding are proposals too. The host can
+    re-record an available original user message without asking the user again.
+    """
+    raw = raw_answers_for_actor(state, actor)
+    evidence = state.get("choice_evidence", {}).get(actor, {})
+    confirmed = {}
+    for key, value in raw.items():
+        proof = evidence.get(key, {})
+        if not isinstance(proof, dict) or not isinstance(proof.get("evidence"), str) or not proof["evidence"].strip():
+            continue
+        if proof.get("value_sha256") is not None and proof["value_sha256"] != digest(value):
+            continue
+        modern = bool(isinstance(proof.get("user_text"), str) and proof["user_text"].strip()
+                      and proof.get("value_sha256") == digest(value))
+        if modern:
+            confirmed[key] = copy.deepcopy(value)
+    if "scope" in confirmed:
+        scope_proof = evidence.get("scope", {})
+        actual_version = raw.get("scope_version", 1)
+        if scope_proof.get("scope_version") == actual_version:
+            confirmed["scope_version"] = actual_version
+        else:
+            confirmed.pop("scope", None)
+    return confirmed
+
+
+def configured_participant_role(state, actor):
     participants = state.get("participants", [{"actor": state["coordinator"], "role": "main"}])
     return next((p["role"] for p in participants if p["actor"] == actor), "worker")
+
+
+def participant_role(state, actor):
+    assigned = configured_participant_role(state, actor)
+    if assigned == "worker":
+        return assigned
+    proof = state.get("role_confirmations", {}).get(actor, {})
+    participants = state.get("participants", [{"actor": state["coordinator"], "role": "main"}])
+    if (not isinstance(proof, dict) or proof.get("participants_sha256") != digest(participants)
+            or not isinstance(proof.get("user_text"), str) or not proof["user_text"].strip()
+            or not isinstance(proof.get("evidence"), str) or not proof["evidence"].strip()):
+        return "unknown"
+    mode = proof.get("mode")
+    if mode == "single_sender" and assigned == "main" and len(participants) == 1:
+        return mode
+    if mode in {"main", "contributor"} and (mode == assigned or
+            (mode == "contributor" and actor == state["coordinator"] and len(participants) == 1)):
+        return mode
+    return "unknown"
+
+
+def role_question(state, actor):
+    return {"id": "journey:role_choice:" + digest({"actor": actor, "participants": state.get("participants")})[:16],
+            "answer_key": "role_choice", "title": "Какую роль выполняет этот агент-отправитель?",
+            "why": "Уточним это до выбора материалов: один агент готовит весь комплект, главный объединяет части, вспомогательный готовит свою часть. Число папок и приложений само по себе не определяет роль.",
+            "options": [{"label": "Единственный агент-отправитель", "value": "single_sender"},
+                        {"label": "Главный агент-отправитель: объединить несколько выгрузок", "value": "main"},
+                        {"label": "Вспомогательный агент-отправитель: подготовить свою часть", "value": "contributor"}]}
+
+
+def participants_ready(state, actor):
+    role = participant_role(state, actor)
+    participants = state.get("participants", [])
+    if role == "single_sender":
+        return len(participants) == 1
+    if role == "main":
+        return len(participants) > 1
+    return role == "contributor" and configured_participant_role(state, actor) == "contributor"
+
+
+def participants_question(state, actor):
+    contributor = participant_role(state, actor) == "contributor"
+    return {"id": "journey:participating_agents:" + digest({"actor": actor, "mode": participant_role(state, actor), "participants": state.get("participants")})[:16],
+            "answer_key": "participating_agents",
+            "title": "Кому передадим подготовленную часть?" if contributor else "Какие ещё агенты-отправители участвуют в переносе?",
+            "why": "Назовите главного агента-отправителя, чтобы пометить, кому предназначена ваша часть." if contributor else
+                "Назовите остальных агентов-отправителей и аккаунты. Это позволит дождаться выбранных частей и не объявить неполный сбор завершённым.",
+            "options": []}
+
+
+def _record_role_choice(state, actor, choice):
+    require(isinstance(choice, dict), "The user's role choice is required")
+    mode = choice.get("mode")
+    require(mode in {"single_sender", "main", "contributor"}, "Invalid sender role")
+    _text(choice.get("user_text"), "Actual user words selecting the role")
+    _text(choice.get("evidence"), "Reference to the user's role choice")
+    state.setdefault("participants", [{"actor": state["coordinator"], "role": "main"}])
+    assigned = configured_participant_role(state, actor)
+    require((mode in {"single_sender", "main"} and assigned == "main") or
+            (mode == "contributor" and (assigned == "contributor" or
+             actor == state["coordinator"] and len(state["participants"]) == 1)),
+            "Role does not match the participating agents; update participants first")
+    require(mode != "single_sender" or len(state["participants"]) == 1, "A sole sender cannot have other participating senders")
+    state.setdefault("role_confirmations", {})[actor] = {"mode": mode,
+        "user_text": choice["user_text"], "evidence": choice["evidence"],
+        "participants_sha256": digest(state["participants"])}
+
+
+def _collection_authority(state, actor):
+    owner = state["coordinator"] if configured_participant_role(state, actor) == "worker" else actor
+    require(participant_role(state, owner) in {"single_sender", "main", "contributor"},
+            "Clarify the sender role with the user before collecting materials")
+    require(participants_ready(state, owner), "Clarify the participating senders before collecting materials")
+    require(bool(answers_for_actor(state, owner).get("scope")),
+            "Agree the desired scope with the user before collection")
 
 
 def shown_for_actor(state, actor):
@@ -181,9 +286,26 @@ def create_migration(config):
              "id": config.get("id") or str(uuid.uuid4()), "revision": 0,
              "coordinator": coordinator, "actors": actors, "answers": answers,
              "participants": participants, "actor_answers": {}, "actor_shown_questions": {}, "curation": {},
-             "choice_evidence": {coordinator: {k: {"source": "provided_context", "evidence": config.get("known_answers_evidence", "Explicit choices supplied when starting this session")} for k in answers}},
+             "choice_evidence": {}, "role_confirmations": {},
              "sources": normalize_sources(config.get("sources", [])), "jobs": [],
              "shown_questions": [], "events": [], "created_at": now()}
+    supplied = config.get("known_answers_evidence", {})
+    require(isinstance(supplied, (dict, str)), "Invalid known answer evidence")
+    for key, value in answers.items():
+        proof = supplied if isinstance(supplied, dict) and "user_text" in supplied else (
+            supplied.get(key) if isinstance(supplied, dict) else None)
+        if key == "scope_version" and isinstance(supplied, dict) and "user_text" not in supplied:
+            proof = supplied.get("scope", proof)
+        if isinstance(proof, dict):
+            _text(proof.get("user_text"), "Actual user words for a known choice")
+            _text(proof.get("evidence"), "Reference to a known user choice")
+            receipt = {"source": "provided_context", "user_text": proof["user_text"],
+                       "evidence": proof["evidence"], "value_sha256": digest(value)}
+            if key == "scope":
+                receipt["scope_version"] = answers.get("scope_version", 1)
+            state["choice_evidence"].setdefault(coordinator, {})[key] = receipt
+    if "role_choice" in config:
+        _record_role_choice(state, coordinator, config["role_choice"])
     _sync_jobs(state)
     validate_migration(state)
     return state
@@ -284,29 +406,51 @@ def apply_migration_event(state, event, *, expected_revision):
     require(type(expected_revision) is int and expected_revision == state["revision"], "Stale migration; reload the current store")
     updated = copy.deepcopy(state)
     actor, kind, data = event["actor"], event["type"], event["data"]
-    if kind in {"register_sources", "resolve_identity", "choose_input", "provide_input", "select_source", "question_shown", "participants"}:
+    if kind in {"register_sources", "source_locations", "resolve_identity", "choose_input", "provide_input", "select_source", "question_shown", "participants"}:
         require(actor == state["coordinator"], "The coordinator records client choices and the shared inventory")
     if kind == "answer":
-        require(participant_role(state, actor) != "worker", "Workers do not own a user dialogue")
+        require(participant_role(state, actor) in {"single_sender", "main", "contributor"} and participants_ready(state, actor),
+                "Clarify the sender role and participating agents before choosing materials")
         require(data.get("key") in ANSWER_KEYS and "value" in data, "Invalid answer")
+        _text(data.get("user_text"), "Actual user words for this choice")
+        _text(data.get("user_evidence"), "Reference to the user's choice")
         _answers({data["key"]: data["value"]})
         answers = updated["answers"] if actor == state["coordinator"] else updated.setdefault("actor_answers", {}).setdefault(actor, {})
-        if data["key"] == "save_format" and answers.get("save_format") == "obsidian_vault":
-            answers.setdefault("prepare_obsidian", True)
+        if (data["key"] == "save_format" and answers_for_actor(state, actor).get("save_format") == "obsidian_vault"
+                and "prepare_obsidian" not in answers):
+            answers["prepare_obsidian"] = True
+            previous_proof = copy.deepcopy(state.get("choice_evidence", {}).get(actor, {}).get("save_format", {}))
+            if "value_sha256" in previous_proof:
+                previous_proof["value_sha256"] = digest(True)
+            updated.setdefault("choice_evidence", {}).setdefault(actor, {})["prepare_obsidian"] = previous_proof
         answers[data["key"]] = copy.deepcopy(data["value"])
         if data["key"] == "scope":
             answers["scope_version"] = data.get("scope_version", 1 if set(data["value"]) & {"projects", "history"} else 2)
         _answers(answers)
         updated.setdefault("choice_evidence", {}).setdefault(actor, {})[data["key"]] = {
-            "source": "user_answer" if data.get("user_evidence") else "caller_answer",
-            "evidence": data.get("user_evidence", "Explicit answer recorded by the host"), "event_id": event["id"]}
+            "source": "user_answer", "user_text": data["user_text"], "evidence": data["user_evidence"],
+            "value_sha256": digest(data["value"]), "event_id": event["id"]}
+        if data["key"] == "scope":
+            updated["choice_evidence"][actor]["scope"]["scope_version"] = answers["scope_version"]
+    elif kind == "role_choice":
+        require(configured_participant_role(state, actor) != "worker", "Workers do not own a user dialogue")
+        _record_role_choice(updated, actor, data)
     elif kind == "participants":
+        _text(data.get("user_text"), "Actual user words selecting the participating agents")
         _text(data.get("user_evidence"), "The user's choice of participating agents and main agent")
         _participants(data.get("participants"), state["actors"])
         updated["participants"] = copy.deepcopy(data["participants"])
+        for participant in updated["participants"]:
+            if participant["actor"] in state["actors"]:
+                mode = participant["role"]
+                if mode == "main" and len(updated["participants"]) == 1:
+                    mode = data.get("mode", "single_sender")
+                _record_role_choice(updated, participant["actor"], {
+                    "mode": mode, "user_text": data["user_text"], "evidence": data["user_evidence"]})
     elif kind in {"curation_result", "curation_shown", "curation_decision"}:
         from .curation import validate_decision, validate_result
-        require(participant_role(state, actor) != "worker", "Workers cannot record a user's shortlist")
+        require(participant_role(state, actor) in {"single_sender", "main", "contributor"} and participants_ready(state, actor),
+                "Confirm the sender role before preparing a shortlist")
         ledger = updated.setdefault("curation", {})
         basis = journey_basis(state, actor)
         if kind == "curation_result":
@@ -341,6 +485,22 @@ def apply_migration_event(state, event, *, expected_revision):
                 preserved.append({**observation, "selected": selected})
         updated["sources"] = normalize_sources(preserved)
         _reconcile_source_jobs(updated, previous_sources)
+        _sync_jobs(updated)
+    elif kind == "source_locations":
+        _text(data.get("user_text"), "Actual user words clarifying source locations")
+        _text(data.get("user_evidence"), "Reference to the user's source location choice")
+        source = _source(updated, data.get("source_id"))
+        observations = []
+        for original_source in updated["sources"]:
+            for observation in original_source["observations"]:
+                observation = copy.deepcopy(observation)
+                if original_source["id"] == source["id"]:
+                    observation["locations"] = copy.deepcopy(data.get("locations"))
+                observations.append(observation)
+        updated["sources"] = normalize_sources(observations)
+        updated.setdefault("source_location_choices", {})[source["id"]] = {
+            "user_text": data["user_text"], "evidence": data["user_evidence"],
+            "locations_sha256": digest(data.get("locations"))}
         _sync_jobs(updated)
     elif kind == "resolve_identity":
         previous_sources = updated["sources"]
@@ -443,7 +603,12 @@ def apply_migration_event(state, event, *, expected_revision):
 
 
 def _questions(state):
-    if "scope" not in state["answers"]:
+    answers = answers_for_actor(state, state["coordinator"])
+    if participant_role(state, state["coordinator"]) == "unknown":
+        return [role_question(state, state["coordinator"])]
+    if not participants_ready(state, state["coordinator"]):
+        return [participants_question(state, state["coordinator"])]
+    if "scope" not in answers:
         return [{"id": "scope", "title": "Что хотите сохранить в новом агенте?",
                  "why": "Выберем нужный объём и не будем собирать лишнее.",
                  "options": ["Профиль и правила", "Профиль, важные работы и навыки", "Добавить исходную историю"]}]
@@ -475,13 +640,13 @@ def _questions(state):
                           "title": f"Материалы для {labels} уже готовы или ещё ожидаются?",
                           "why": "Готовое обработаем сейчас; остальные источники смогут подождать.",
                           "options": ["Передать готовые файлы", "Архивы ещё готовятся", "Займёмся ими позже"]})
-    if not questions and any(j["status"] == "collected" for j in state["jobs"]) and "destination" not in state["answers"]:
+    if not questions and any(j["status"] == "collected" for j in state["jobs"]) and "destination" not in answers:
         questions.append({"id": "destination", "title": "Как удобнее передать проверенную память получателю?",
                           "why": "Материалы уже собраны; теперь подготовим подходящий способ передачи.",
                           "options": ["Файлом в чат", "Через выбранную папку"]})
     if (not questions and any(j["status"] == "collected" for j in state["jobs"]) and
             any(j["status"] in {"waiting", "needs_input", "failed", "running"} for j in state["jobs"]) and
-            "delivery" not in state["answers"]):
+            "delivery" not in answers):
         questions.append({"id": "delivery", "title": "Передать готовую часть после проверки или дождаться остальных?",
                           "why": "Можно начать пользоваться подтверждённым профилем раньше.",
                           "options": ["Готовое — по мере проверки", "Дождаться всех выбранных источников"]})
@@ -496,6 +661,8 @@ def migration_view(state, actor=None):
     selected_jobs = [j for j in state["jobs"] if j["source_id"] in selected_ids]
     counts = {status: sum(j["status"] == status for j in selected_jobs) for status in sorted(STATUSES)}
     ready = [j["id"] for j in selected_jobs if j["status"] == "ready" and j["owner"] == actor]
+    owner = state["coordinator"] if configured_participant_role(state, actor) == "worker" else actor
+    collection_allowed = participants_ready(state, owner) and bool(answers_for_actor(state, owner).get("scope"))
     missing_outputs = [j["id"] for j in selected_jobs if j["status"] == "collected" and
                        not Path(j["result"].get("output", "__missing__")).is_dir()]
     questions = _questions(state) if actor == state["coordinator"] else []
@@ -516,7 +683,7 @@ def migration_view(state, actor=None):
                                             "selected": s["selected"], "identity_status": s["identity_status"],
                                             "surfaces": s["surfaces"], "observation_count": len(s["observation_ids"])} for s in state["sources"]],
             "jobs": copy.deepcopy(state["jobs"]), "question": question, "awaiting_answer": pending,
-            "automatic_actions": ([{"action": "collect", "job_ids": ready}] if ready and "scope" in state["answers"] else []),
+            "automatic_actions": ([{"action": "collect", "job_ids": ready}] if ready and collection_allowed else []),
             "missing_outputs": missing_outputs,
             "limitations": ["Collection is not native-memory import.",
                             "Only workers using this local store are coordinated; separate SaaS snapshots are not synchronized."]}
@@ -587,7 +754,7 @@ class MigrationStore:
         claimed = []
         def claim(state):
             require(actor in state["actors"], "Unknown actor")
-            require("scope" in state["answers"], "Agree the desired scope before collection")
+            _collection_authority(state, actor)
             attempted = []
             for job in state["jobs"]:
                 if job["status"] == "ready" and job["owner"] == actor and len(attempted) < limit:
@@ -635,6 +802,8 @@ def collect_migration(store, output_root, *, actor=None, max_workers=4):
     actor = actor or store.load()["coordinator"]
     outcomes = []
     state = store.load()
+    require(actor in state["actors"], "Unknown actor")
+    _collection_authority(state, actor)
     # Compare only already selected, explicitly supplied inputs. No account scans.
     for job in state["jobs"]:
         if job["owner"] == actor and job["status"] == "collected":

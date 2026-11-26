@@ -8,15 +8,16 @@
   "known_answers": {
     "scope": [
       "profile",
-      "projects",
-      "skills",
-      "history"
+      "rules",
+      "works",
+      "skills"
     ],
     "destination": {
       "kind": "upload",
       "label": "Файлом в чат получателя — вымышленный выбор для демонстрации"
     },
-    "delivery": "as_ready"
+    "delivery": "as_ready",
+    "scope_version": 2
   },
   "sources": [
     {
@@ -55,7 +56,14 @@
         "interface": "desktop"
       },
       "selected": true,
-      "input": null
+      "input": null,
+      "locations": [
+        {
+          "kind": "account",
+          "label": "Вымышленный пример: только общая история аккаунта",
+          "access": "unknown"
+        }
+      ]
     },
     {
       "id": "demo-claude-web",
@@ -93,7 +101,14 @@
         "interface": "desktop"
       },
       "selected": true,
-      "input": null
+      "input": null,
+      "locations": [
+        {
+          "kind": "account",
+          "label": "Вымышленный пример: только общая история аккаунта",
+          "access": "unknown"
+        }
+      ]
     },
     {
       "id": "demo-project-claude-code",
@@ -112,7 +127,14 @@
         "interface": "cli"
       },
       "selected": true,
-      "input": null
+      "input": null,
+      "locations": [
+        {
+          "kind": "local",
+          "label": "Вымышленный пример: только указанная папка проекта",
+          "access": "unknown"
+        }
+      ]
     },
     {
       "id": "demo-project-codex",
@@ -131,7 +153,14 @@
         "interface": "desktop"
       },
       "selected": true,
-      "input": null
+      "input": null,
+      "locations": [
+        {
+          "kind": "local",
+          "label": "Вымышленный пример: только указанная папка проекта",
+          "access": "unknown"
+        }
+      ]
     },
     {
       "id": "demo-provided-profile",
@@ -152,5 +181,14 @@
       "selected": true,
       "input": null
     }
-  ]
+  ],
+  "role_choice": {
+    "mode": "single_sender",
+    "user_text": "Вымышленный ответ для примера: ты единственный агент-отправитель; я передам сюда материалы разных источников.",
+    "evidence": "fictional-demo:user-message-role"
+  },
+  "known_answers_evidence": {
+    "user_text": "Вымышленный ответ для примера: сохрани профиль, правила, проекты и навыки из предоставленных материалов, выдай результат файлами в чате по готовности.",
+    "evidence": "fictional-demo:user-message-scope-and-delivery"
+  }
 }

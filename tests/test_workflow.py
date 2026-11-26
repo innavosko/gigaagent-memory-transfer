@@ -19,6 +19,7 @@ from portable_memory.workflow import (build_overview, export_workflow, materiali
 from test_common_profile import COORDINATOR, confirmed, memory_of, record, reviewed
 from test_contributions import local_review
 from test_guidance import source
+from journey_fixtures import with_user_choices
 from test_recipients import attest, fact
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,10 +39,10 @@ class WorkflowTests(unittest.TestCase):
         self.participants = [{"actor": COORDINATOR, "role": "main", "expected_parts": ["own"]}]
         self.collection = create_collection(COORDINATOR, self.participants)
         self.add_packet(version=1)
-        self.journey = create_migration({"coordinator": COORDINATOR, "sources": [source()],
+        self.journey = create_migration(with_user_choices({"coordinator": COORDINATOR, "sources": [source()],
             "known_answers": {"scope": ["profile", "works"], "scope_version": 2,
                               "skill_packaging": "decline", "destination": {"kind": "chat", "label": "Current chat"},
-                              "prepare_obsidian": True}})
+                              "prepare_obsidian": True}}))
         self.source_coverage = source_coverage_template(self.journey, self.collection)
         self.source_coverage["sources"][0].update(status="received", evidence_ref="fictional:source-materials-read",
             bindings=[{"participant_id": COORDINATOR, "contribution_id": "own",
@@ -98,6 +99,9 @@ class WorkflowTests(unittest.TestCase):
             source_coverage=self.source_coverage, assets=self.assets, projection=self.projection, preview=self.preview)
 
     def event(self, kind, data):
+        if kind == "answer":
+            data = {**data, "user_text": "Fictional user explicitly changes " + data["key"] + " to " + str(data["value"]),
+                    "user_evidence": "synthetic:changed-choice-message"}
         self.journey = apply_migration_event(self.journey, {"id": str(uuid.uuid4()), "actor": COORDINATOR,
             "type": kind, "data": data}, expected_revision=self.journey["revision"])
 
@@ -116,7 +120,7 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             verify_user_delivery(result, receipt)
         for row in receipt["files"]:
-            row.update(method="local_file", locator=row["path"], evidence_ref="fictional-tool-read-verification", accessible=True)
+            row.update(method="chat_attachment", locator="synthetic-attachment:" + Path(row["path"]).name, evidence_ref="fictional-tool-read-verification", accessible=True)
         self.assertFalse(verify_user_delivery(result, receipt)["native_memory_applied"])
         Path(receipt["files"][0]["path"]).write_bytes(b"changed after export")
         with self.assertRaisesRegex(ValidationError, "changed"):
@@ -174,10 +178,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertFalse((self.root / "exported").exists())
 
     def test_contributor_cannot_produce_final_receiver_set(self):
-        self.journey = create_migration({"coordinator": COORDINATOR, "actors": [COORDINATOR], "sources": [source()],
+        self.journey = create_migration(with_user_choices({"coordinator": COORDINATOR, "actors": [COORDINATOR], "sources": [source()],
             "participants": [{"actor": "remote-main", "role": "main"}, {"actor": COORDINATOR, "role": "contributor"}],
             "known_answers": {"scope": ["profile", "works"], "scope_version": 2,
-                              "skill_packaging": "decline", "destination": {"kind": "chat", "label": "Current chat"}}})
+                              "skill_packaging": "decline", "destination": {"kind": "chat", "label": "Current chat"}}}, mode="contributor"))
         with self.assertRaisesRegex(ValidationError, "contributor"):
             self.overview()
 

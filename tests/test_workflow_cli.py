@@ -14,6 +14,7 @@ from scripts.demo_common_profile import CLIJourney, COORDINATOR, confirmed, memo
 from test_common_profile import assessment_and_quality
 from test_recipients import attest, fact
 from test_guidance import source as source_observation
+from journey_fixtures import with_user_choices
 
 
 class WorkflowCLITests(unittest.TestCase):
@@ -74,7 +75,7 @@ class WorkflowCLITests(unittest.TestCase):
                                     "destination": {"kind": "computer", "label": str(self.root)},
                                     "prepare_obsidian": True}}
         journey = self.root / "journey.sqlite"
-        self.flow.cli("migration-create", "--config", self.flow.save("journey", config), "--store", journey)
+        self.flow.cli("migration-create", "--config", self.flow.save("journey", with_user_choices(config)), "--store", journey)
         packet = self.flow.path("source-contribution", ".zip")
         self.flow.cli("contribution-export", memory_path, "--selection", selection_path,
                       "--assets", self.assets, "--sources", *sources, "--review", self.flow.save("local-review", review),

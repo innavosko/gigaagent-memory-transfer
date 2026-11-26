@@ -7,12 +7,15 @@ import sys
 import tempfile
 import unittest
 import uuid
+from unittest.mock import patch
 from pathlib import Path
 
 from portable_memory.migration import (MigrationStore, collect_migration,
                                        create_migration, migration_view,
                                        render_migration_view)
 from portable_memory.model import empty_memory
+from portable_memory.errors import ValidationError
+from tests.journey_fixtures import with_user_choices
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -60,7 +63,7 @@ class MigrationJourneyTests(unittest.TestCase):
                     self.observation("profile", "profile", input={"kind": "memory", "path": str(self.profile)})]}
 
     def store(self, config=None):
-        return MigrationStore.create(self.root / "migration.sqlite", create_migration(config or self.config()))
+        return MigrationStore.create(self.root / "migration.sqlite", create_migration(with_user_choices(config or self.config())))
 
     def event(self, store, kind, data):
         return store.event({"id": str(uuid.uuid4()), "actor": "export-agent", "type": kind, "data": data},
@@ -74,6 +77,28 @@ class MigrationJourneyTests(unittest.TestCase):
 
     def collect(self, store):
         return collect_migration(store, self.root / "collected", max_workers=3)
+
+    def test_unknown_role_blocks_low_level_collection_before_reading_inputs(self):
+        config = with_user_choices(self.config())
+        config.pop("role_choice")
+        store = MigrationStore.create(self.root / "unknown-role.sqlite", create_migration(config))
+        view = migration_view(store.load())
+        self.assertEqual(view["question"]["answer_key"], "role_choice")
+        self.assertEqual(view["automatic_actions"], [])
+        with patch("portable_memory.collection.fingerprint_input") as fingerprint:
+            with self.assertRaisesRegex(ValidationError, "sender role"):
+                store.claim_ready("export-agent")
+            with self.assertRaisesRegex(ValidationError, "sender role"):
+                self.collect(store)
+            fingerprint.assert_not_called()
+
+    def test_assumed_scope_blocks_collection_even_when_role_is_known(self):
+        config = with_user_choices(self.config())
+        config.pop("known_answers_evidence")
+        store = MigrationStore.create(self.root / "assumed-scope.sqlite", create_migration(config))
+        self.assertEqual(migration_view(store.load())["automatic_actions"], [])
+        with self.assertRaisesRegex(ValidationError, "scope"):
+            self.collect(store)
 
     def test_one_journey_collects_ready_sources_then_only_late_archive(self):
         store = self.store()
@@ -191,7 +216,7 @@ class MigrationJourneyTests(unittest.TestCase):
         config = self.config()
         config["sources"] = [self.observation("profile", "profile", input={"kind": "memory", "path": "profile.json"})]
         cfg = self.root / "config.json"
-        cfg.write_text(json.dumps(config), encoding="utf-8")
+        cfg.write_text(json.dumps(with_user_choices(config)), encoding="utf-8")
         db = self.root / "cli.sqlite"
 
         def cli(*args):

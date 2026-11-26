@@ -9,9 +9,10 @@ import unittest
 import uuid
 
 from portable_memory.errors import ValidationError
-from portable_memory.guidance import journey_view, validate_journey_ready
+from portable_memory.guidance import journey_view, render_journey_view, validate_journey_ready
 from portable_memory.migration import MigrationStore, apply_migration_event, create_migration, effective_scope, journey_basis
 from portable_memory.curation import enforce_curation_selection, selected_curation_items
+from tests.journey_fixtures import with_user_choices
 
 
 def source(oid="web", resource="history", interface="web", verified=True):
@@ -24,14 +25,166 @@ def source(oid="web", resource="history", interface="web", verified=True):
 
 class GuidedJourneyTests(unittest.TestCase):
     def state(self, answers=None, sources=None):
-        return create_migration({"coordinator": "main", "actors": ["main", "source-agent"],
-                                 "known_answers": answers or {}, "sources": sources if sources is not None else [source()]})
+        return create_migration(with_user_choices({"coordinator": "main", "actors": ["main", "source-agent"],
+                                 "known_answers": answers or {}, "sources": sources if sources is not None else [source()]}))
 
     def event(self, state, kind, data, actor="main"):
         return apply_migration_event(state, {"id": str(uuid.uuid4()), "actor": actor, "type": kind, "data": data}, expected_revision=state["revision"])
 
     def answer(self, state, key, value):
-        return self.event(state, "answer", {"key": key, "value": value})
+        return self.event(state, "answer", {"key": key, "value": value,
+            "user_text": "Fictional user chooses " + key + ": " + json.dumps(value), "user_evidence": "synthetic:user-answer"})
+
+    def test_unknown_role_blocks_material_choices_even_with_populated_config(self):
+        state = create_migration({"coordinator": "main", "sources": [source()],
+            "known_answers": {"scope": ["profile"], "destination": {"kind": "chat", "label": "Chat"}}})
+        view = journey_view(state)
+        self.assertEqual(view["role"], "unknown")
+        self.assertEqual(view["question"]["answer_key"], "role_choice")
+        self.assertEqual(view["automatic_actions"], [])
+        self.assertEqual(view["notices"], [])
+        self.assertFalse(view["export_choices_ready"])
+        self.assertEqual(view["known_choices"], {})
+        self.assertIn("scope", view["unconfirmed_choices"])
+        with self.assertRaises(ValidationError):
+            validate_journey_ready(state)
+        with self.assertRaises(ValidationError):
+            self.answer(state, "scope", ["profile"])
+
+    def test_participant_settings_alone_do_not_prove_the_users_role_choice(self):
+        state = create_migration({"coordinator": "main", "participants": [{"actor": "main", "role": "main"}],
+                                  "sources": [source()]})
+        self.assertEqual(journey_view(state)["role"], "unknown")
+        with self.assertRaises(ValidationError):
+            self.event(state, "role_choice", {"mode": "single_sender"})
+        state = self.event(state, "role_choice", {"mode": "single_sender", "user_text": "Only this agent", "evidence": "message:1"})
+        self.assertEqual(journey_view(state)["question"]["answer_key"], "scope")
+
+    def test_pending_role_waits_without_offering_material_processing(self):
+        state = create_migration({"coordinator": "main", "sources": [source()]})
+        q = journey_view(state)["question"]
+        state = self.event(state, "journey_shown", {"item_id": q["id"]})
+        view = journey_view(state)
+        self.assertIsNone(view["question"])
+        self.assertEqual(view["next_action"]["action"], "await_answer")
+        self.assertEqual(view["awaiting_answer"]["answer_key"], "role_choice")
+        self.assertIn("пока не перехожу", render_journey_view(view))
+
+    def test_main_role_requires_the_other_senders_before_materials(self):
+        state = create_migration(with_user_choices({"coordinator": "main", "sources": [source()]}, mode="main"))
+        self.assertEqual(journey_view(state)["role"], "main")
+        self.assertEqual(journey_view(state)["question"]["answer_key"], "participating_agents")
+        self.assertFalse(journey_view(state)["export_choices_ready"])
+        state = self.event(state, "participants", {"participants": [{"actor": "main", "role": "main"}, {"actor": "Claude work", "role": "contributor"}],
+            "user_text": "This agent combines its part with work Claude", "user_evidence": "message:2"})
+        self.assertEqual(journey_view(state)["question"]["answer_key"], "scope")
+
+    def test_contributor_can_select_role_then_name_external_main(self):
+        state = create_migration(with_user_choices({"coordinator": "main", "sources": [source()]}, mode="contributor"))
+        self.assertEqual(journey_view(state)["question"]["answer_key"], "participating_agents")
+        state = self.event(state, "participants", {"participants": [{"actor": "ChatGPT personal", "role": "main"}, {"actor": "main", "role": "contributor"}],
+            "user_text": "Give your part to personal ChatGPT", "user_evidence": "message:2"})
+        self.assertEqual(journey_view(state)["role"], "contributor")
+        self.assertEqual(journey_view(state)["export_command"], "contribution-export")
+
+    def test_resume_does_not_reinterpret_old_default_role_as_user_choice(self):
+        state = self.state({"scope": ["rules"]})
+        state.pop("role_confirmations")
+        state.pop("participants")
+        view = journey_view(state)
+        self.assertEqual(view["question"]["answer_key"], "role_choice")
+        self.assertEqual(view["known_choices"]["scope"], ["rules"])
+        state = self.event(state, "role_choice", {"mode": "single_sender", "user_text": "Only this agent", "evidence": "message:resume"})
+        self.assertEqual(journey_view(state)["question"]["answer_key"], "destination")
+
+    def test_assumed_answers_are_not_consent_and_actual_choices_are_hash_bound(self):
+        config = with_user_choices({"coordinator": "main", "sources": [source()], "known_answers": {"scope": ["profile"]}})
+        config.pop("known_answers_evidence")
+        state = create_migration(config)
+        self.assertEqual(journey_view(state)["question"]["answer_key"], "scope")
+        with self.assertRaises(ValidationError):
+            self.event(state, "answer", {"key": "scope", "value": ["rules"]})
+        state = self.answer(state, "scope", ["rules"])
+        self.assertEqual(journey_view(state)["question"]["answer_key"], "destination")
+        state["answers"]["scope"] = ["profile", "rules", "works", "skills"]
+        self.assertEqual(journey_view(state)["question"]["answer_key"], "scope")
+
+    def test_unbound_legacy_answer_needs_original_message_re_recorded_not_invented(self):
+        state = self.state({"scope": ["rules"]})
+        state["choice_evidence"]["main"]["scope"] = {"source": "user_answer", "evidence": "Original user message: rules only"}
+        self.assertEqual(journey_view(state)["question"]["answer_key"], "scope")
+        state["choice_evidence"]["main"]["scope"]["source"] = "caller_answer"
+        self.assertEqual(journey_view(state)["question"]["answer_key"], "scope")
+        state = self.answer(state, "scope", ["rules"])
+        self.assertEqual(journey_view(state)["question"]["answer_key"], "destination")
+
+    def test_scope_schema_cannot_be_removed_or_changed_to_expand_profile(self):
+        for change in ("remove", "legacy", "remove_binding"):
+            with self.subTest(change=change):
+                state = self.state({"scope": ["profile"]})
+                if change == "remove":
+                    state["answers"].pop("scope_version")
+                elif change == "legacy":
+                    state["answers"]["scope_version"] = 1
+                else:
+                    state["choice_evidence"]["main"]["scope"].pop("scope_version")
+                self.assertEqual(journey_view(state)["question"]["answer_key"], "scope")
+                self.assertEqual(journey_view(state)["effective_scope"], [])
+
+    def test_switching_pending_main_to_contributor_displays_changed_roster_question(self):
+        state = create_migration(with_user_choices({"coordinator": "main"}, mode="main"))
+        previous = journey_view(state)["question"]
+        state = self.event(state, "journey_shown", {"item_id": previous["id"]})
+        state = self.event(state, "role_choice", {"mode": "contributor", "user_text": "Actually prepare just your part", "evidence": "message:3"})
+        current = journey_view(state)["question"]
+        self.assertIsNotNone(current)
+        self.assertNotEqual(previous["id"], current["id"])
+        self.assertEqual(current["title"], "Кому передадим подготовленную часть?")
+
+    def test_no_sources_or_missing_desktop_locations_prevent_ready(self):
+        for sources in ([], [source("desktop", interface="desktop")]):
+            with self.subTest(sources=sources):
+                state = self.state({"scope": ["profile"], "destination": {"kind": "chat", "label": "Chat"}}, sources)
+                self.assertFalse(journey_view(state)["export_choices_ready"])
+                with self.assertRaises(ValidationError):
+                    validate_journey_ready(state)
+
+    def test_unknown_desktop_location_does_not_count_as_completed_inventory(self):
+        desktop = source("desktop", interface="desktop")
+        state = self.state({"scope": ["profile"], "destination": {"kind": "chat", "label": "Chat"}}, [desktop])
+        previous = journey_view(state)["question"]
+        state = self.event(state, "journey_shown", {"item_id": previous["id"]})
+        desktop["locations"] = [{"kind": "unknown", "label": "Location not yet clarified", "access": "unknown"}]
+        state = self.event(state, "register_sources", {"observations": [desktop]})
+        view = journey_view(state)
+        self.assertFalse(view["export_choices_ready"])
+        self.assertFalse(view["source_locations"][0]["inventory_checked"])
+        self.assertEqual(view["question"]["answer_key"], "source_locations")
+        self.assertNotEqual(view["question"]["id"], previous["id"])
+        desktop["locations"] = [{"kind": "account", "label": "Only the account history", "access": "unknown"}]
+        with self.assertRaises(ValidationError):
+            self.event(state, "source_locations", {"source_id": state["sources"][0]["id"], "locations": desktop["locations"]})
+        state = self.event(state, "source_locations", {"source_id": state["sources"][0]["id"],
+            "locations": desktop["locations"], "user_text": "Only the account history; no extra folders", "user_evidence": "message:4"})
+        self.assertTrue(journey_view(state)["export_choices_ready"])
+
+    def test_destination_choice_requires_actionable_location_and_new_question_id(self):
+        state = self.state({"scope": ["profile"]})
+        initial = journey_view(state)["question"]
+        state = self.event(state, "journey_shown", {"item_id": initial["id"]})
+        state = self.answer(state, "destination", {"kind": "cloud", "label": "My drive"})
+        view = journey_view(state)
+        self.assertEqual(view["question"]["answer_key"], "destination")
+        self.assertEqual(set(view["question"]["missing_fields"]), {"provider", "folder"})
+        self.assertNotEqual(initial["id"], view["question"]["id"])
+        self.assertFalse(view["export_choices_ready"])
+
+    def test_declining_new_skills_is_not_worded_as_declining_work_discovery(self):
+        question = journey_view(self.state({"scope": ["works", "skills"]}))["question"]
+        decline = next(o for o in question["options"] if o["value"] == "decline")
+        self.assertIn("Без подборки", decline["label"])
+        self.assertNotIn("без новых навыков", decline["label"])
+        self.assertIn("отдельно по каждому кандидату", question["why"])
 
     def test_same_history_web_and_desktop_is_one_source(self):
         view = journey_view(self.state(sources=[source(), source("desktop", interface="desktop")]))
@@ -83,7 +236,7 @@ class GuidedJourneyTests(unittest.TestCase):
         state = self.event(state, "register_sources", {"observations": [source("work", "work-history")]})
         self.assertEqual(journey_view(state)["role"], "single_sender")
         self.assertFalse(any(n["kind"] == "role" for n in journey_view(state)["notices"]))
-        state = self.event(state, "participants", {"participants": [{"actor": "main", "role": "main"}, {"actor": "source-agent", "role": "contributor"}], "user_evidence": "Main will combine this and a second sender's export"})
+        state = self.event(state, "participants", {"participants": [{"actor": "main", "role": "main"}, {"actor": "source-agent", "role": "contributor"}], "user_text": "Main will combine this and a second sender's export", "user_evidence": "synthetic:roster-message"})
         self.assertEqual(journey_view(state)["role"], "main")
         self.assertTrue(any(n["kind"] == "role" for n in journey_view(state)["notices"]))
         self.assertEqual(state["answers"]["scope"], ["profile"])
@@ -276,8 +429,8 @@ class GuidedJourneyTests(unittest.TestCase):
             journey_view(state)
 
     def test_contributor_can_own_a_separate_local_store_and_dialogue(self):
-        state = create_migration({"coordinator": "local", "actors": ["local"], "sources": [source()],
-                                  "participants": [{"actor": "remote-main", "role": "main"}, {"actor": "local", "role": "contributor"}]})
+        state = create_migration(with_user_choices({"coordinator": "local", "actors": ["local"], "sources": [source()],
+                                  "participants": [{"actor": "remote-main", "role": "main"}, {"actor": "local", "role": "contributor"}]}, mode="contributor"))
         view = journey_view(state)
         self.assertEqual(view["role"], "contributor")
         self.assertEqual(view["question"]["answer_key"], "scope")
@@ -287,11 +440,13 @@ class GuidedJourneyTests(unittest.TestCase):
     def test_contributor_choices_and_shown_questions_are_isolated(self):
         state = create_migration({"coordinator": "main", "actors": ["main", "helper"], "sources": [source()],
                                   "participants": [{"actor": "main", "role": "main"}, {"actor": "helper", "role": "contributor"}]})
+        state = self.event(state, "participants", {"participants": state["participants"],
+            "user_text": "Main combines; helper prepares its part", "user_evidence": "synthetic:roster"})
         q = journey_view(state, "helper")["question"]
         state = self.event(state, "journey_shown", {"item_id": q["id"]}, actor="helper")
         self.assertIsNone(journey_view(state, "helper")["question"])
         self.assertIsNotNone(journey_view(state, "main")["question"])
-        state = self.event(state, "answer", {"key": "scope", "value": ["rules"], "user_evidence": "Rules only for this sender"}, actor="helper")
+        state = self.event(state, "answer", {"key": "scope", "value": ["rules"], "user_text": "Rules only for this sender", "user_evidence": "synthetic:helper-message"}, actor="helper")
         self.assertEqual(journey_view(state, "helper")["effective_scope"], ["rules"])
         self.assertNotIn("scope", state["answers"])
 
@@ -299,7 +454,12 @@ class GuidedJourneyTests(unittest.TestCase):
         for place in ("chat", "computer", "cloud"):
             for notes in (False, True):
                 with self.subTest(place=place, notes=notes):
-                    state = self.state({"scope": ["rules"], "destination": {"kind": place, "label": "Explicit chosen place"},
+                    destination = {"kind": place, "label": "Explicit chosen place"}
+                    if place == "computer":
+                        destination["path"] = str(Path(tempfile.gettempdir()).resolve())
+                    elif place == "cloud":
+                        destination.update(provider="Google Drive", folder="Fictional transfer")
+                    state = self.state({"scope": ["rules"], "destination": destination,
                                         "prepare_obsidian": notes})
                     view = validate_journey_ready(state)
                     self.assertEqual(view["prepare_obsidian"], notes)
